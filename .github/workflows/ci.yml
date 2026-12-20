@@ -16,6 +16,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint-and-validate:
+    name: Format & Config Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check gofmt formatting
+        run: |
+          UNFORMATTED=$(gofmt -l .)
+          if [ -n "$UNFORMATTED" ]; then
+            echo "Files not formatted with gofmt:"
+            echo "$UNFORMATTED"
+            exit 1
+          fi
+
+      - name: Validate YAML & Compose files
+        run: |
+          ruby -ryaml -e '
+            %w[
+              .github/workflows/ci.yml
+              .github/workflows/release.yml
+              docker-compose.yml
+              docker-compose.prod.yml
+              aionis.yaml.example
+            ].each { |f| YAML.load_file(f) }
+          '
+          docker compose -f docker-compose.yml config --quiet
+          AIONIS_DB_PASSWORD=ci NEO4J_PASSWORD=ci AIONIS_CLUSTER_API_KEY=ci AIONIS_ENCRYPTION_KEY=ci \
+            docker compose -f docker-compose.prod.yml --profile bundled-db config --quiet
+
   go-test:
     name: Go Vet, Test & Build
     runs-on: ubuntu-latest
@@ -32,8 +69,8 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
-      - name: Run Go tests with race detector
-        run: go test -count=1 -race ./...
+      - name: Run Go tests with race detector & coverage
+        run: go test -count=1 -race -coverprofile=coverage.out ./...
 
       - name: Build aionis-server binary
         run: go build -o bin/aionis-server ./cmd/aionis-server
@@ -54,19 +91,21 @@ jobs:
             requirements.txt
             internal/mcp/requirements.txt
 
-      - name: Install MCP dependencies
+      - name: Install Python test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r internal/mcp/requirements.txt
+          pip install -r internal/mcp/requirements.txt neo4j==5.28.1 numpy==2.2.3
 
       - name: Byte-compile all Python files
         run: find . -name '*.py' -not -path './.venv*' -exec python3 -m py_compile {} +
 
-      - name: Run Python unit tests
-        run: python3 -m unittest internal/mcp/tools/test_validation.py internal/mcp/test_auth_forwarding.py
-
-      - name: Run Python SDK tests
-        run: python3 -m unittest discover -s sdks/python/tests
+      - name: Run MCP, Worker & Python SDK unit tests
+        run: |
+          python3 -m unittest \
+            internal/mcp/tools/test_validation.py \
+            internal/mcp/test_auth_forwarding.py \
+            internal/knowledge/python/test_worker_server.py
+          python3 -m unittest discover -s sdks/python/tests
 
   typescript-sdk-test:
     name: TypeScript SDK Build & Test
@@ -75,7 +114,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
+      - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -83,12 +122,112 @@ jobs:
       - name: Install, build, and test TypeScript SDK
         working-directory: sdks/typescript
         run: |
-          npm install
+          npm install --no-audit --no-fund
           npm test
+
+  integration-test:
+    name: Live Postgres + Neo4j E2E Smoke Test
+    needs: [go-test, python-test]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: aionis
+          POSTGRES_PASSWORD: aionis_pass
+          POSTGRES_DB: aionis
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aionis -d aionis"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      neo4j:
+        image: neo4j:5-community
+        env:
+          NEO4J_AUTH: neo4j/password
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p password 'RETURN 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Initialize PostgreSQL pgvector schema
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+          PGPASSWORD=aionis_pass psql -h 127.0.0.1 -U aionis -d aionis -c "CREATE EXTENSION IF NOT EXISTS vector;"
+          PGPASSWORD=aionis_pass psql -h 127.0.0.1 -U aionis -d aionis -f database_setup.sql
+
+      - name: Start worker and aionis-server and run E2E HTTP checks
+        env:
+          AIONIS_DB_HOST: 127.0.0.1
+          AIONIS_DB_PORT: "5432"
+          AIONIS_DB_USER: aionis
+          AIONIS_DB_PASSWORD: aionis_pass
+          AIONIS_DB_NAME: aionis
+          AIONIS_NEO4J_URI: bolt://127.0.0.1:7687
+          AIONIS_NEO4J_USERNAME: neo4j
+          AIONIS_NEO4J_PASSWORD: password
+          AIONIS_WORKER_URL: http://127.0.0.1:8091
+          AIONIS_CLUSTER_API_KEY: ci_cluster_key_test_123456
+          AIONIS_ENCRYPTION_KEY: ci_aes256_encryption_secret_123456
+          AIONIS_OPEN_SIGNUP: "true"
+        run: |
+          pip install -q fastapi==0.115.12 uvicorn==0.34.0 pydantic==2.10.6 neo4j==5.28.1 numpy==2.2.3 httpx==0.28.1
+          python -m uvicorn internal.knowledge.python.worker_server:app --host 127.0.0.1 --port 8091 &
+          WORKER_PID=$!
+          trap "kill $WORKER_PID 2>/dev/null || true" EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8091/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8091/health
+
+          go build -o bin/aionis-server ./cmd/aionis-server
+          ./bin/aionis-server &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID $WORKER_PID 2>/dev/null || true" EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health
+
+          # Self-serve signup -> usage -> BYOK project settings
+          SIGNUP_JSON=$(curl -fsS -X POST http://127.0.0.1:8080/control/v1/signup \
+            -H "Content-Type: application/json" \
+            -d '{"name":"CI E2E Org","owner_email":"ci@aionis.dev","plan_tier":"free"}')
+          API_KEY=$(echo "$SIGNUP_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin)['api_key'])")
+
+          curl -fsS http://127.0.0.1:8080/control/v1/usage -H "Authorization: Bearer $API_KEY"
+          curl -fsS -X PUT http://127.0.0.1:8080/control/v1/project/settings \
+            -H "Authorization: Bearer $API_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"openai_api_key":"sk-ci-test","embedding_model":"text-embedding-3-small"}'
+          curl -fsS http://127.0.0.1:8080/control/v1/project/settings -H "Authorization: Bearer $API_KEY"
 
   docker-build:
     name: Docker Compose & Buildx
-    needs: [go-test, python-test, typescript-sdk-test]
+    needs: [lint-and-validate, go-test, python-test, typescript-sdk-test]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -96,17 +235,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Validate docker-compose.yml
-        run: docker compose -f docker-compose.yml config --quiet
-
-      - name: Validate docker-compose.prod.yml
-        env:
-          AIONIS_DB_PASSWORD: ci-dummy-pg-password
-          NEO4J_PASSWORD: ci-dummy-neo4j-password
-          AIONIS_CLUSTER_API_KEY: ci-dummy-cluster-key
-          AIONIS_ENCRYPTION_KEY: ci-dummy-encryption-key
-        run: docker compose -f docker-compose.prod.yml --profile bundled-db config --quiet
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
