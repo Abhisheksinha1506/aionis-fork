@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   publish-pypi:
-    name: Publish Python SDK to PyPI
+    name: Build & Publish Python SDK
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -42,13 +42,21 @@ jobs:
       - name: Build sdist and wheel
         run: python -m build sdks/python
 
-      - name: Publish to PyPI (Trusted Publishing)
+      - name: Upload Python SDK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-sdk-dist
+          path: sdks/python/dist/*
+
+      - name: Publish to PyPI (Trusted Publishing or API Token)
+        if: vars.ENABLE_PYPI_PUBLISH == 'true' || secrets.PYPI_API_TOKEN != ''
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: sdks/python/dist/
+          password: ${{ secrets.PYPI_API_TOKEN }}
 
   publish-npm:
-    name: Publish TypeScript SDK to npm
+    name: Build & Publish TypeScript SDK
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -72,13 +80,21 @@ jobs:
             exit 1
           fi
 
-      - name: Install and test TypeScript SDK
+      - name: Install, test, and pack TypeScript SDK
         working-directory: sdks/typescript
         run: |
           npm install --no-audit --no-fund
           npm test
+          npm pack
+
+      - name: Upload TypeScript SDK tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: typescript-sdk-dist
+          path: sdks/typescript/*.tgz
 
       - name: Publish to npm
+        if: secrets.NPM_TOKEN != ''
         working-directory: sdks/typescript
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -154,7 +170,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Download SDK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${{ github.ref_name }}" --generate-notes
+        run: gh release create "${{ github.ref_name }}" release-assets/* --generate-notes
