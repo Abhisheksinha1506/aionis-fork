@@ -178,7 +178,9 @@ func (s *stubSessionMgr) GetSession(ctx context.Context, sessionID string) (*ses
 	return &sessions.Session{SessionID: sessionID, UserID: "user-1", SessionTypeID: "default"}, nil
 }
 
-type stubSessionTypeMgr struct{ sessiontypes.SessionTypeManager }
+type stubSessionTypeMgr struct {
+	sessiontypes.SessionTypeManager
+}
 
 func (s *stubSessionTypeMgr) GetSessionType(ctx context.Context, id string) (*sessiontypes.SessionType, error) {
 	return &sessiontypes.SessionType{TypeID: id, AgentGroups: nil}, nil

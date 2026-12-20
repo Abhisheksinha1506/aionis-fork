@@ -154,7 +154,7 @@ type NumaPlusService struct {
 	logger        *zap.Logger
 	openaiAPIKey  string
 	pythonService *PythonExtractionService
-	aionisService   AionisServiceInterface // Interface to avoid import cycle
+	aionisService AionisServiceInterface // Interface to avoid import cycle
 }
 
 func (s *NumaPlusService) IsEnabled() bool {
@@ -191,7 +191,7 @@ func Setup(logger *zap.Logger, aionisService AionisServiceInterface) {
 		logger:        logger,
 		openaiAPIKey:  numaConfig.OpenAIAPIKey,
 		pythonService: pythonService,
-		aionisService:   aionisService,
+		aionisService: aionisService,
 	}
 }
 
