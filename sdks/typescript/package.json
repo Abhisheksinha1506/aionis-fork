@@ -1,0 +1,32 @@
+{
+  "name": "@aionis/sdk",
+  "version": "0.1.0",
+  "description": "Official TypeScript/JavaScript client SDK for Aionis shared memory and temporal knowledge graphs",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test dist/test/client.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aionis-ai/aionis"
+  },
+  "license": "AGPL-3.0-or-later",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "typescript": "^5.7.2"
+  }
+}

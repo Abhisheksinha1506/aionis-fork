@@ -1,0 +1,23 @@
+{$AIONIS_DOMAIN:api.aionis.dev} {
+	encode gzip zstd
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	# Remote MCP Gateway (SSE / Streamable-HTTP) with unbuffered streaming
+	@mcp path /mcp* /sse* /messages/*
+	handle @mcp {
+		reverse_proxy mcp-gateway:8092 {
+			flush_interval -1
+		}
+	}
+
+	# Aionis Core API Server
+	handle {
+		reverse_proxy aionis-server:8080
+	}
+}

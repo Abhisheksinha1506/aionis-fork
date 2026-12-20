@@ -1,0 +1,79 @@
+# Aionis Configuration Example
+# Copy to aionis.yaml (or set AIONIS_CONFIG_FILE) for local overrides.
+
+common:
+  log:
+    level: "info"
+    format: "json"
+
+  http:
+    host: "0.0.0.0"
+    port: 8080
+    max_request_size: 5242880
+    cors_allow_origins:
+      - "http://localhost:8080"
+      - "http://127.0.0.1:8080"
+      - "http://localhost:3000"
+      - "http://127.0.0.1:3000"
+
+  # Authentication & Control Plane Security
+  auth:
+    cluster_api_key: "aionis_cluster_default_key"  # Override via AIONIS_CLUSTER_API_KEY in production
+    allow_default_auth: false                    # Set true (or AIONIS_DEV_MODE=true) only for local dev
+    signup_secret: ""                            # Optional X-Signup-Secret for POST /control/v1/signup
+    open_signup: true                            # Allow self-serve signup when signup_secret is empty
+    encryption_key: ""                           # AES-256-GCM key (AIONIS_ENCRYPTION_KEY) for BYOK secrets
+
+  # Subscription Billing Webhooks & Portal URLs
+  billing:
+    stripe_webhook_secret: ""
+    razorpay_webhook_secret: ""
+    checkout_url: "https://checkout.aionis.dev"
+    portal_url: "https://portal.aionis.dev"
+
+  postgres:
+    user: "aionis"
+    password: "aionis_pass"
+    host: "localhost"
+    port: 5432
+    database: "aionis"
+    schema_name: "public"
+    read_timeout: 30
+    write_timeout: 30
+    max_open_connections: 10
+
+  redis:
+    host: "localhost"
+    port: 6379
+    password: ""
+    database: 0
+
+  carbon:
+    locale: "en"
+
+  memory:
+    enable_extraction: true
+    vector_store_type: "neo4j"
+    token_counter_type: "simple"
+
+  # Knowledge Graph & Persistent Python Worker
+  numa:
+    enabled: false
+    openai_api_key: ""
+    embedding_model: "all-MiniLM-L6-v2"
+    worker_url: "http://127.0.0.1:8091"          # Persistent FastAPI worker (AIONIS_WORKER_URL)
+    neo4j:
+      uri: "bolt://localhost:7687"
+      username: "neo4j"
+      password: "password"
+      database: "neo4j"
+
+  mcp:
+    enabled: false
+    port: 8081
+    python_path: ".venv/bin/python"
+    log_level: "INFO"
+    timeout: 30
+
+  console:
+    enabled: true

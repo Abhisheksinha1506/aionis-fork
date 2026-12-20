@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""
+Persistent FastAPI worker service for Aionis.
+Loads the sentence-transformers embedding model and Neo4j driver once at startup,
+eliminating per-request Python subprocess spawning.
+"""
+
+from contextlib import asynccontextmanager
+import logging
+import os
+from pathlib import Path
+import sys
+from typing import Any, Dict, List, Optional
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+import uvicorn
+
+# Ensure repository root and local python directories are importable regardless of cwd
+_THIS_DIR = Path(__file__).resolve().parent
+_REPO_ROOT = _THIS_DIR.parent.parent.parent
+_NUMA_PY_DIR = _REPO_ROOT / "internal" / "numa" / "python"
+for _p in (str(_REPO_ROOT), str(_THIS_DIR), str(_NUMA_PY_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from embedding_service import RealEmbeddingService  # noqa: E402
+from knowledge_service import AionisKnowledgeService  # noqa: E402
+
+def _env(suffix: str, default: str = "") -> str:
+    return os.getenv(f"AIONIS_{suffix}") or os.getenv(f"AIONIS_{suffix}") or default
+
+
+logging.basicConfig(
+    level=_env("WORKER_LOG_LEVEL", "INFO"),
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+)
+logger = logging.getLogger("aionis-worker")
+
+
+class EmbedRequest(BaseModel):
+    texts: List[str] = Field(..., min_length=1)
+    model: str = "all-MiniLM-L6-v2"
+
+
+class EmbedResponse(BaseModel):
+    embeddings: List[List[float]]
+
+
+class AddEpisodeRequest(BaseModel):
+    name: str
+    content: str
+    source_description: str = ""
+    group_id: str = ""
+    episode_type: str = "text"
+
+
+class SearchKnowledgeRequest(BaseModel):
+    query: str
+    group_ids: Optional[List[str]] = None
+    num_results: int = 10
+
+
+class GetEpisodesRequest(BaseModel):
+    group_ids: Optional[List[str]] = None
+    last_n: int = 10
+
+
+class WorkerState:
+    embedding_service: Optional[RealEmbeddingService] = None
+    knowledge_service: Optional[AionisKnowledgeService] = None
+    neo4j_ready: bool = False
+    neo4j_error: Optional[str] = None
+
+
+state = WorkerState()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    model_name = _env("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+    neo4j_uri = _env("NEO4J_URI", "bolt://localhost:7687")
+    neo4j_user = _env("NEO4J_USERNAME", "neo4j")
+    neo4j_password = _env("NEO4J_PASSWORD", "password")
+
+    logger.info("Loading embedding model: %s", model_name)
+    state.embedding_service = RealEmbeddingService(model_name=model_name)
+
+    logger.info("Initializing Neo4j knowledge service at %s", neo4j_uri)
+    state.knowledge_service = AionisKnowledgeService(
+        neo4j_uri=neo4j_uri,
+        neo4j_user=neo4j_user,
+        neo4j_password=neo4j_password,
+    )
+    state.neo4j_ready = await state.knowledge_service.initialize()
+    if not state.neo4j_ready:
+        state.neo4j_error = "Failed to initialize Neo4j knowledge service"
+        logger.error(state.neo4j_error)
+    else:
+        state.neo4j_error = None
+        logger.info("Aionis worker initialized successfully")
+
+    try:
+        yield
+    finally:
+        if state.knowledge_service is not None:
+            await state.knowledge_service.close()
+
+
+app = FastAPI(title="Aionis Python Worker", version="0.1.0", lifespan=lifespan)
+
+
+@app.get("/health")
+async def health() -> JSONResponse:
+    if state.embedding_service is None:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unhealthy", "error": "embedding service not initialized"},
+        )
+    if not state.neo4j_ready or state.knowledge_service is None:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unhealthy",
+                "error": state.neo4j_error or "knowledge service not initialized",
+            },
+        )
+    return JSONResponse(
+        status_code=200,
+        content={
+            "status": "healthy",
+            "embedding_model": state.embedding_service.model_name,
+            "neo4j_connected": True,
+        },
+    )
+
+
+@app.post("/embed", response_model=EmbedResponse)
+async def embed(req: EmbedRequest) -> EmbedResponse:
+    if state.embedding_service is None:
+        raise HTTPException(status_code=503, detail="Embedding service not initialized")
+    embeddings = state.embedding_service.generate_embeddings(req.texts)
+    return EmbedResponse(embeddings=embeddings)
+
+
+@app.post("/knowledge/add-episode")
+async def add_episode(req: AddEpisodeRequest) -> Dict[str, Any]:
+    if not state.neo4j_ready or state.knowledge_service is None:
+        raise HTTPException(status_code=503, detail="Knowledge service not initialized")
+    return await state.knowledge_service.add_episode(
+        name=req.name,
+        content=req.content,
+        source_description=req.source_description,
+        group_id=req.group_id,
+        episode_type=req.episode_type or "text",
+    )
+
+
+@app.post("/knowledge/search")
+async def search_knowledge(req: SearchKnowledgeRequest) -> Dict[str, Any]:
+    if not state.neo4j_ready or state.knowledge_service is None:
+        raise HTTPException(status_code=503, detail="Knowledge service not initialized")
+    return await state.knowledge_service.search(
+        query=req.query,
+        group_ids=req.group_ids,
+        num_results=req.num_results,
+    )
+
+
+@app.post("/knowledge/episodes")
+async def get_episodes(req: GetEpisodesRequest) -> Dict[str, Any]:
+    if not state.neo4j_ready or state.knowledge_service is None:
+        raise HTTPException(status_code=503, detail="Knowledge service not initialized")
+    return await state.knowledge_service.get_episodes(
+        group_ids=req.group_ids,
+        last_n=req.last_n,
+    )
+
+
+if __name__ == "__main__":
+    host = _env("WORKER_HOST", "0.0.0.0")
+    port = int(_env("WORKER_PORT", "8091"))
+    uvicorn.run(app, host=host, port=port)

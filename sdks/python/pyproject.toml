@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aionis"
+version = "0.1.0"
+description = "Official Python client SDK for Aionis shared memory and temporal knowledge graphs"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "AGPL-3.0-or-later" }
+dependencies = [
+    "httpx>=0.28.0",
+    "pydantic>=2.10.0",
+]
+
+[project.urls]
+Homepage = "https://api.aionis.dev"
+Repository = "https://github.com/aionis-ai/aionis"
+
+[tool.setuptools.packages.find]
+include = ["aionis*"]

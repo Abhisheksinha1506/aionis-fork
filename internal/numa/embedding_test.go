@@ -1,0 +1,96 @@
+package numa
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestSentenceTransformersEmbeddingService_Success(t *testing.T) {
+	vec := make([]float32, 384)
+	for i := range vec {
+		vec[i] = 0.01
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/embed", r.URL.Path)
+		assert.Equal(t, http.MethodPost, r.Method)
+
+		var req struct {
+			Texts []string `json:"texts"`
+			Model string   `json:"model"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		assert.Equal(t, []string{"hello world"}, req.Texts)
+		assert.Equal(t, "all-MiniLM-L6-v2", req.Model)
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"embeddings": [][]float32{vec},
+		})
+	}))
+	defer srv.Close()
+
+	svc, err := NewEmbeddingService(EmbeddingServiceConfig{
+		Provider: "local",
+		BaseURL:  srv.URL,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 384, svc.GetDimension())
+
+	got, err := svc.GenerateEmbedding(context.Background(), "hello world")
+	require.NoError(t, err)
+	assert.Len(t, got, 384)
+
+	empty, err := svc.GenerateEmbeddings(context.Background(), []string{})
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+}
+
+func TestSentenceTransformersEmbeddingService_ErrorsAndTimeout(t *testing.T) {
+	t.Run("http 500 error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"detail":"model error"}`))
+		}))
+		defer srv.Close()
+
+		svc := NewSentenceTransformersEmbeddingService(srv.URL)
+		_, err := svc.GenerateEmbeddings(context.Background(), []string{"hello"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "status 500")
+	})
+
+	t.Run("dimension mismatch", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"embeddings":[[0.1,0.2]]}`))
+		}))
+		defer srv.Close()
+
+		svc := NewSentenceTransformersEmbeddingService(srv.URL)
+		_, err := svc.GenerateEmbeddings(context.Background(), []string{"hello"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "expected embedding dimension 384")
+	})
+
+	t.Run("timeout", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(150 * time.Millisecond)
+			_, _ = w.Write([]byte(`{"embeddings":[]}`))
+		}))
+		defer srv.Close()
+
+		svc := NewSentenceTransformersEmbeddingService(srv.URL)
+		svc.httpClient.Timeout = 40 * time.Millisecond
+
+		_, err := svc.GenerateEmbeddings(context.Background(), []string{"hello"})
+		require.Error(t, err)
+	})
+}

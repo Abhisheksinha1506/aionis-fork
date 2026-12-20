@@ -1,0 +1,156 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-test:
+    name: Go Vet, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run Go tests with race detector
+        run: go test -count=1 -race ./...
+
+      - name: Build aionis-server binary
+        run: go build -o bin/aionis-server ./cmd/aionis-server
+
+  python-test:
+    name: Python Compile & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            internal/mcp/requirements.txt
+
+      - name: Install MCP dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r internal/mcp/requirements.txt
+
+      - name: Byte-compile all Python files
+        run: find . -name '*.py' -not -path './.venv*' -exec python3 -m py_compile {} +
+
+      - name: Run Python unit tests
+        run: python3 -m unittest internal/mcp/tools/test_validation.py internal/mcp/test_auth_forwarding.py
+
+      - name: Run Python SDK tests
+        run: python3 -m unittest discover -s sdks/python/tests
+
+  typescript-sdk-test:
+    name: TypeScript SDK Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install, build, and test TypeScript SDK
+        working-directory: sdks/typescript
+        run: |
+          npm install
+          npm test
+
+  docker-build:
+    name: Docker Compose & Buildx
+    needs: [go-test, python-test, typescript-sdk-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml
+        run: docker compose -f docker-compose.yml config --quiet
+
+      - name: Validate docker-compose.prod.yml
+        env:
+          AIONIS_DB_PASSWORD: ci-dummy-pg-password
+          NEO4J_PASSWORD: ci-dummy-neo4j-password
+          AIONIS_CLUSTER_API_KEY: ci-dummy-cluster-key
+          AIONIS_ENCRYPTION_KEY: ci-dummy-encryption-key
+        run: docker compose -f docker-compose.prod.yml --profile bundled-db config --quiet
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push aionis-server image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: aionis-server
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/aionis-server:latest
+            ghcr.io/${{ github.repository_owner }}/aionis-server:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push worker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: worker
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/aionis-worker:latest
+            ghcr.io/${{ github.repository_owner }}/aionis-worker:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push mcp-gateway image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: mcp-gateway
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/aionis-mcp-gateway:latest
+            ghcr.io/${{ github.repository_owner }}/aionis-mcp-gateway:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
