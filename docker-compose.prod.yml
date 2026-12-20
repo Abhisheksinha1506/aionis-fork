@@ -1,0 +1,167 @@
+version: '3.8'
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: aionis_caddy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      AIONIS_DOMAIN: "${AIONIS_DOMAIN:-api.aionis.dev}"
+    depends_on:
+      aionis-server:
+        condition: service_healthy
+      mcp-gateway:
+        condition: service_started
+    mem_limit: 256m
+    restart: unless-stopped
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: aionis_postgres
+    profiles: ["bundled-db"]
+    environment:
+      POSTGRES_USER: "${AIONIS_DB_USER:-aionis}"
+      POSTGRES_PASSWORD: "${AIONIS_DB_PASSWORD:?Set AIONIS_DB_PASSWORD in .env.prod}"
+      POSTGRES_DB: "${AIONIS_DB_NAME:-aionis}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AIONIS_DB_USER:-aionis} -d ${AIONIS_DB_NAME:-aionis}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 1g
+    restart: unless-stopped
+
+  neo4j:
+    image: neo4j:5-community
+    container_name: aionis_neo4j
+    profiles: ["bundled-db"]
+    environment:
+      NEO4J_AUTH: "${AIONIS_NEO4J_USERNAME:-neo4j}/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env.prod}"
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_dbms_security_procedures_unrestricted: apoc.*
+      NEO4J_dbms_security_procedures_allowlist: apoc.*
+      NEO4J_server_memory_heap_initial__size: "512m"
+      NEO4J_server_memory_heap_max__size: "1G"
+      NEO4J_server_memory_pagecache_size: "512m"
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u ${AIONIS_NEO4J_USERNAME:-neo4j} -p ${NEO4J_PASSWORD} 'RETURN 1'"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    mem_limit: 2g
+    restart: unless-stopped
+
+  worker:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-aionis-ai}/aionis-worker:${AIONIS_IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: worker
+    container_name: aionis_worker
+    environment:
+      AIONIS_WORKER_HOST: "0.0.0.0"
+      AIONIS_WORKER_PORT: "8091"
+      AIONIS_EMBEDDING_MODEL: "${AIONIS_EMBEDDING_MODEL:-all-MiniLM-L6-v2}"
+      AIONIS_NEO4J_URI: "${NEO4J_URI:-bolt://neo4j:7687}"
+      AIONIS_NEO4J_USERNAME: "${AIONIS_NEO4J_USERNAME:-neo4j}"
+      AIONIS_NEO4J_PASSWORD: "${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env.prod}"
+      OMP_NUM_THREADS: "2"
+    command: ["python", "-m", "uvicorn", "internal.knowledge.python.worker_server:app", "--host", "0.0.0.0", "--port", "8091", "--workers", "1"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health')"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    mem_limit: 2g
+    restart: unless-stopped
+
+  aionis-server:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-aionis-ai}/aionis-server:${AIONIS_IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: aionis-server
+    container_name: aionis_server
+    environment:
+      AIONIS_HTTP_HOST: "0.0.0.0"
+      AIONIS_HTTP_PORT: "8080"
+      AIONIS_LOG_LEVEL: "${AIONIS_LOG_LEVEL:-info}"
+      AIONIS_LOG_FORMAT: "json"
+      AIONIS_DB_HOST: "${AIONIS_DB_HOST:-postgres}"
+      AIONIS_DB_PORT: "${AIONIS_DB_PORT:-5432}"
+      AIONIS_DB_USER: "${AIONIS_DB_USER:-aionis}"
+      AIONIS_DB_PASSWORD: "${AIONIS_DB_PASSWORD:?Set AIONIS_DB_PASSWORD in .env.prod}"
+      AIONIS_DB_NAME: "${AIONIS_DB_NAME:-aionis}"
+      AIONIS_NEO4J_URI: "${NEO4J_URI:-bolt://neo4j:7687}"
+      AIONIS_NEO4J_USERNAME: "${AIONIS_NEO4J_USERNAME:-neo4j}"
+      AIONIS_NEO4J_PASSWORD: "${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env.prod}"
+      AIONIS_WORKER_URL: "http://worker:8091"
+      AIONIS_CLUSTER_API_KEY: "${AIONIS_CLUSTER_API_KEY:?Set AIONIS_CLUSTER_API_KEY in .env.prod}"
+      AIONIS_ENCRYPTION_KEY: "${AIONIS_ENCRYPTION_KEY:?Set AIONIS_ENCRYPTION_KEY in .env.prod}"
+      AIONIS_CORS_ALLOW_ORIGINS: "${AIONIS_CORS_ALLOW_ORIGINS:-https://api.aionis.dev}"
+      AIONIS_OPEN_SIGNUP: "${AIONIS_OPEN_SIGNUP:-false}"
+      AIONIS_SIGNUP_SECRET: "${AIONIS_SIGNUP_SECRET:-}"
+      AIONIS_STRIPE_WEBHOOK_SECRET: "${AIONIS_STRIPE_WEBHOOK_SECRET:-}"
+      AIONIS_RAZORPAY_WEBHOOK_SECRET: "${AIONIS_RAZORPAY_WEBHOOK_SECRET:-}"
+      AIONIS_BILLING_CHECKOUT_URL: "${AIONIS_BILLING_CHECKOUT_URL:-}"
+      AIONIS_BILLING_PORTAL_URL: "${AIONIS_BILLING_PORTAL_URL:-}"
+    depends_on:
+      worker:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: 512m
+    restart: unless-stopped
+
+  mcp-gateway:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-aionis-ai}/aionis-mcp-gateway:${AIONIS_IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: mcp-gateway
+    container_name: aionis_mcp_gateway
+    environment:
+      AIONIS_BASE_URL: "http://aionis-server:8080"
+      AIONIS_MCP_TRANSPORT: "sse"
+      AIONIS_MCP_HOST: "0.0.0.0"
+      AIONIS_MCP_PORT: "8092"
+    depends_on:
+      aionis-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/health')"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    mem_limit: 256m
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
+  postgres_data:
+  neo4j_data:
+  neo4j_logs:
+
+networks:
+  default:
+    name: aionis_network

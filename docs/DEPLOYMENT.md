@@ -1,0 +1,88 @@
+# Production Deployment Guide (Linux VPS / Cloud VM)
+
+This guide deploys **Aionis** behind **Caddy** with automatic Let's Encrypt TLS (`https://api.aionis.dev`), zero exposed internal ports (`8080`, `8091`, `8092`, `5432`, `7687` remain strictly on `aionis_network`), and flexible database selection (bundled `pgvector` + `neo4j` or managed Neon/Supabase + Neo4j AuraDB).
+
+---
+
+## 1. DNS & Firewall Setup
+
+1. Point an `A` (and optional `AAAA`) record for `api.aionis.dev` to your VPS public IP.
+2. Open only ports `22` (SSH), `80` (ACME HTTP-01 + redirect), and `443` (HTTPS/HTTP3) on your firewall:
+   ```bash
+   sudo ufw allow 22/tcp
+   sudo ufw allow 80/tcp
+   sudo ufw allow 443/tcp
+   sudo ufw allow 443/udp
+   sudo ufw enable
+   ```
+
+---
+
+## 2. Generate Secrets & Configure `.env.prod`
+
+```bash
+cp .env.prod.example .env.prod
+
+# Generate strong 32-byte hex secrets for each key:
+openssl rand -hex 32  # AIONIS_CLUSTER_API_KEY
+openssl rand -hex 32  # AIONIS_ENCRYPTION_KEY (AES-256-GCM for BYOK OpenAI keys)
+openssl rand -hex 32  # AIONIS_SIGNUP_SECRET
+```
+
+Edit `.env.prod` with your generated secrets, webhook secrets (`AIONIS_STRIPE_WEBHOOK_SECRET`, `AIONIS_RAZORPAY_WEBHOOK_SECRET`), and database credentials.
+
+---
+
+## 3. Initialize the Database & Start the Stack
+
+### Option A: Managed Databases (Neon / Supabase Postgres + Neo4j AuraDB)
+
+1. Enable `pgvector` and apply `database_setup.sql` on your managed Postgres instance:
+   ```bash
+   psql "$DATABASE_URL" -c "CREATE EXTENSION IF NOT EXISTS vector;"
+   psql "$DATABASE_URL" -f database_setup.sql
+   ```
+2. Start the production stack using pre-built GHCR images (or pass `--build` to build locally from `Dockerfile`):
+   ```bash
+   # Pull pre-built immutable images from ghcr.io
+   docker compose -f docker-compose.prod.yml --env-file .env.prod pull
+   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
+
+   # Or build locally from Dockerfile
+   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+   ```
+
+### Option B: Bundled Local Databases (`--profile bundled-db`)
+
+1. Start Postgres and Neo4j first:
+   ```bash
+   docker compose -f docker-compose.prod.yml --env-file .env.prod --profile bundled-db up -d postgres neo4j
+   ```
+2. Enable `pgvector` and run migrations:
+   ```bash
+   docker exec aionis_postgres psql -U aionis -d aionis -c "CREATE EXTENSION IF NOT EXISTS vector;"
+   docker exec -i aionis_postgres psql -U aionis -d aionis < database_setup.sql
+   ```
+3. Start the full stack:
+   ```bash
+   docker compose -f docker-compose.prod.yml --env-file .env.prod --profile bundled-db up -d
+   ```
+
+---
+
+## 4. Verify HTTPS Endpoints
+
+```bash
+# 1. API Health
+curl -fsS https://api.aionis.dev/health
+
+# 2. Self-Serve Signup (with AIONIS_SIGNUP_SECRET if AIONIS_OPEN_SIGNUP=false)
+curl -fsS -X POST https://api.aionis.dev/control/v1/signup \
+  -H "Content-Type: application/json" \
+  -H "X-Signup-Secret: $AIONIS_SIGNUP_SECRET" \
+  -d '{"name":"Prod Test Org","owner_email":"ops@aionis.dev","plan_tier":"free"}'
+
+# 3. Remote MCP Gateway Health / SSE Stream
+curl -iN https://api.aionis.dev/mcp \
+  -H "Authorization: Bearer aionis_live_YOUR_KEY"
+```

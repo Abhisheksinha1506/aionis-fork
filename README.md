@@ -1,0 +1,213 @@
+# Aionis
+
+**Multi-tenant shared memory and temporal knowledge graph infrastructure for AI agents.**
+
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
+
+* **Website / Cloud API:** `https://api.aionis.dev`
+* **Repository:** `https://github.com/aionis-ai/aionis`
+
+---
+
+## Overview
+
+**Aionis** gives single-agent apps and multi-agent fleets a unified, permissioned memory layer combining:
+
+* **Hybrid Vector + Graph Storage:** PostgreSQL with `pgvector` (`VECTOR(384)`) for conversation history and semantic search, paired with Neo4j for temporal entity/relationship knowledge graphs (`ValidAt`, `InvalidAt`, `ExpiredAt`).
+* **Persistent Python AI Worker:** A warm FastAPI service (`internal/knowledge/python/worker_server.py`) that loads `all-MiniLM-L6-v2` and the Neo4j async driver once at startup.
+* **Multi-Tenant Control Plane & Quotas:** Organization/project isolation (`project_id`), SHA-256 hashed `aionis_live_...` API keys (with `aionis_live_...` backward compatibility), per-project rate limiting (`429`), and freemium/pro quota enforcement (`402`).
+* **BYOK Embeddings:** Optional per-project OpenAI API keys encrypted at rest with AES-256-GCM (`PUT /control/v1/project/settings`), falling back to the local `all-MiniLM-L6-v2` worker.
+* **Remote & Local MCP Gateway:** Built-in Model Context Protocol server (`internal/mcp/server.py`) supporting local `stdio` and remote authenticated `sse` / `streamable-http` on port `8092`.
+* **Billing Webhooks:** Signature-verified, idempotent Stripe and Razorpay subscription webhooks.
+
+---
+
+## Architecture
+
+```text
+Clients (SDKs / curl / Claude Desktop / Cursor / Claude Code)
+   │
+   ├──► MCP Gateway (:8092, SSE / Streamable HTTP) ──┐
+   │                                                  ▼
+   └──► Aionis Go API Server (:8080, ./cmd/aionis-server)
+           ├── PostgreSQL + pgvector (:5432)  [tenants, sessions, messages, embeddings, usage]
+           ├── Persistent Python Worker (:8091) [all-MiniLM-L6-v2 + Neo4j extraction]
+           └── Neo4j (:7687)                  [temporal knowledge graph]
+```
+
+---
+
+## Quick Start (Docker Compose)
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/aionis-ai/aionis.git
+cd aionis
+```
+
+### 2. Start all services
+
+```bash
+docker-compose up -d
+docker-compose ps
+```
+
+This starts:
+* `aionis_postgres` (`pgvector/pgvector:pg15` on `:5432`)
+* `aionis_neo4j` (`neo4j:latest` on `:7474` / `:7687`)
+* `aionis_worker` (FastAPI worker on `:8091`)
+* `aionis_server` (Go API server on `:8080`)
+* `aionis_mcp_gateway` (Remote SSE MCP gateway on `:8092`)
+
+### 3. Initialize the database schema
+
+```bash
+docker exec aionis_postgres psql -U aionis -d aionis -c "CREATE EXTENSION IF NOT EXISTS vector;"
+docker exec -i aionis_postgres psql -U aionis -d aionis < database_setup.sql
+```
+
+### 4. Verify health
+
+```bash
+curl http://localhost:8080/health
+curl http://localhost:8091/health
+```
+
+---
+
+## Local Development (Without Docker for Go/Python)
+
+```bash
+# 1. Start Postgres + Neo4j only
+docker-compose up -d postgres neo4j
+docker exec aionis_postgres psql -U aionis -d aionis -c "CREATE EXTENSION IF NOT EXISTS vector;"
+docker exec -i aionis_postgres psql -U aionis -d aionis < database_setup.sql
+
+# 2. Install Python dependencies and start the persistent worker
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m uvicorn internal.knowledge.python.worker_server:app --host 0.0.0.0 --port 8091
+
+# 3. Build and run the Go server (in a second terminal)
+go build -o aionis-server ./cmd/aionis-server
+AIONIS_ALLOW_DEFAULT_AUTH=true ./aionis-server
+```
+
+Open the embedded Register Console at `http://localhost:8080/console/`.
+
+---
+
+## API Usage
+
+### 1. Self-Serve Signup & Project API Key
+
+```bash
+curl -X POST http://localhost:8080/control/v1/signup \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Acme AI","owner_email":"dev@acme.ai","plan_tier":"free"}'
+```
+
+Response returns your one-time `aionis_live_...` API key:
+
+```json
+{
+  "organization": { "id": "...", "plan_tier": "free" },
+  "project": { "id": "...", "name": "Default Project" },
+  "api_key": "aionis_live_..."
+}
+```
+
+### 2. Control Plane Endpoints (Authenticated via `Bearer aionis_live_...`)
+
+* `GET /control/v1/usage` — View current plan tier, stored messages, monthly episodes, and remaining quota.
+* `POST /control/v1/api-keys` — Create an additional project API key.
+* `DELETE /control/v1/api-keys/:keyId` — Revoke a project API key.
+* `GET /control/v1/project/settings` — Check BYOK embedding status (`has_openai_key`).
+* `PUT /control/v1/project/settings` — Store an AES-256-GCM encrypted `openai_api_key` and `embedding_model`.
+* `GET /control/v1/billing` — View `plan_tier`, `billing_status`, `current_period_end`, and portal/checkout URLs.
+
+### 3. Cluster & Session Endpoints
+
+* **Cluster Management (`/cluster/v1/*`):** `users`, `agents`, `agent-groups`, `session-types`, `sessions`, and `monitoring`.
+* **Session Memory (`/sessions/v1/:sessionId/memories/*`):** `GET /`, `POST /`, `GET /search`, `DELETE /` (requires `?agent_id=...&user_id=...`).
+* **Session Knowledge (`/sessions/v1/:sessionId/knowledge/*`):** `GET /`, `POST /`, `PUT /`, `DELETE /`.
+
+```bash
+curl -X POST "http://localhost:8080/sessions/v1/sess-1/memories/?agent_id=researcher&user_id=user-1" \
+  -H "Authorization: Bearer aionis_live_YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":"Acme Corp signed a Q4 enterprise deal."}]}'
+```
+
+### 4. Billing Webhooks
+
+* `POST /billing/v1/webhooks/stripe` — Verified via `Stripe-Signature` (`AIONIS_STRIPE_WEBHOOK_SECRET`).
+* `POST /billing/v1/webhooks/razorpay` — Verified via `X-Razorpay-Signature` (`AIONIS_RAZORPAY_WEBHOOK_SECRET`).
+
+---
+
+## Official SDKs
+
+* **Python (`aionis`):** [sdks/python](sdks/python/README.md) — Sync (`AionisClient`) & Async (`AsyncAionisClient`) clients.
+* **TypeScript (`@aionis/sdk`):** [sdks/typescript](sdks/typescript/README.md) — Zero-dependency native `fetch` client for Node 18+, Bun, Deno, and browsers.
+
+---
+
+## MCP Integration
+
+Aionis exposes 8 MCP tools (`get_memory`, `add_memory`, `search_memory`, `delete_memory`, `search_knowledge`, `create_knowledge`, `update_knowledge`, `delete_knowledge`).
+
+### Remote Hosted MCP Gateway (Claude Desktop / Cursor / Claude Code)
+
+Connect directly to the SSE/HTTP gateway (`https://api.aionis.dev/mcp` or `http://localhost:8092/sse`) with your `aionis_live_...` key:
+
+```json
+{
+  "mcpServers": {
+    "aionis": {
+      "url": "https://api.aionis.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer aionis_live_YOUR_KEY"
+      }
+    }
+  }
+}
+```
+
+### Local `stdio` MCP Server
+
+```json
+{
+  "mcpServers": {
+    "aionis": {
+      "command": "python",
+      "args": ["-m", "internal.mcp.server", "--transport", "stdio"],
+      "env": {
+        "AIONIS_BASE_URL": "http://localhost:8080"
+      }
+    }
+  }
+}
+```
+
+---
+
+## Key Environment Variables
+
+All `AIONIS_*` variables also support legacy `AIONIS_*` fallbacks.
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `AIONIS_HTTP_PORT` | `8080` | API server port |
+| `AIONIS_DB_HOST` / `AIONIS_DB_PORT` | `localhost` / `5432` | PostgreSQL connection |
+| `AIONIS_DB_USER` / `AIONIS_DB_PASSWORD` / `AIONIS_DB_NAME` | `aionis` / `aionis_pass` / `aionis` | PostgreSQL credentials |
+| `AIONIS_NEO4J_URI` / `AIONIS_NEO4J_USERNAME` / `AIONIS_NEO4J_PASSWORD` | `bolt://localhost:7687` / `neo4j` / `password` | Neo4j connection |
+| `AIONIS_WORKER_URL` | `http://127.0.0.1:8091` | Persistent Python FastAPI worker URL |
+| `AIONIS_CLUSTER_API_KEY` | `aionis_cluster_default_key` | Super-admin / OSS fallback key |
+| `AIONIS_ALLOW_DEFAULT_AUTH` | `false` | Opt-in to default dev key |
+| `AIONIS_ENCRYPTION_KEY` | `""` | AES-256-GCM secret for BYOK OpenAI keys |
+| `AIONIS_OPEN_SIGNUP` / `AIONIS_SIGNUP_SECRET` | `true` / `""` | Control self-serve `/control/v1/signup` |
+| `AIONIS_STRIPE_WEBHOOK_SECRET` | `""` | Stripe HMAC-SHA256 webhook secret |
+| `AIONIS_RAZORPAY_WEBHOOK_SECRET` | `""` | Razorpay HMAC-SHA256 webhook secret |
