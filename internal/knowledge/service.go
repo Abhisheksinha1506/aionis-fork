@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +24,12 @@ import (
 const (
 	// maxLockConnections bounds the PostgreSQL connections used only to hold session locks.
 	maxLockConnections = 10
+	// maxLocksPerProject bounds the locks one project holds on this instance, so it cannot use up
+	// every lock connection and block other tenants.
+	maxLocksPerProject = 5
+	// maxLockedWork bounds the work done under one lock. It is far above normal durations, because
+	// abandoning a worker call releases the lock while the worker may still be writing.
+	maxLockedWork = 2 * time.Minute
 	// lockWaitTimeout is how long a write waits for another write to the same session and agent.
 	lockWaitTimeout = 30 * time.Second
 	// lockRetryInterval is the delay between attempts to take a session lock.
@@ -69,6 +76,8 @@ type KnowledgeMemoryService struct {
 	tokenCounter     memory.TokenCounter
 	db               *bun.DB // PostgreSQL for sessions/users only
 	lockDB           *bun.DB // Separate pool for session locks, so waiting writes cannot starve db
+	locksMu          sync.Mutex
+	locksByProject   map[string]int // Locks held or being tried per project; guarded by locksMu
 	config           *KnowledgeMemoryServiceConfig
 	logger           *zap.Logger
 
@@ -222,8 +231,8 @@ func (s *KnowledgeMemoryService) HealthCheck(ctx context.Context) error {
 // and agent, so graph and message writes from any server instance cannot interleave. It returns an
 // ErrLockAcquisitionFailed error without running work if the lock is not free within lockWaitTimeout.
 //
-// A client disconnect stops the wait but not work: abandoning a worker call would release the lock while
-// the worker may still be writing.
+// A client disconnect stops the wait but not work, which runs for at most maxLockedWork: abandoning a
+// worker call would release the lock while the worker may still be writing.
 func (s *KnowledgeMemoryService) withSessionLock(ctx context.Context, sessionID, agentID string, work func(ctx context.Context) error) error {
 	waitCtx, cancel := context.WithTimeout(ctx, lockWaitTimeout)
 	defer cancel()
@@ -236,7 +245,9 @@ func (s *KnowledgeMemoryService) withSessionLock(ctx context.Context, sessionID,
 		}
 		if acquired {
 			defer release()
-			return work(context.WithoutCancel(ctx))
+			workCtx, cancelWork := context.WithTimeout(context.WithoutCancel(ctx), maxLockedWork)
+			defer cancelWork()
+			return work(workCtx)
 		}
 		select {
 		case <-waitCtx.Done():
@@ -246,9 +257,43 @@ func (s *KnowledgeMemoryService) withSessionLock(ctx context.Context, sessionID,
 	}
 }
 
+// reserveProjectLock counts one lock against projectID and reports whether it is within
+// maxLocksPerProject. Each successful reservation needs one releaseProjectLock call.
+func (s *KnowledgeMemoryService) reserveProjectLock(projectID string) bool {
+	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
+	if s.locksByProject[projectID] >= maxLocksPerProject {
+		return false
+	}
+	if s.locksByProject == nil {
+		s.locksByProject = make(map[string]int)
+	}
+	s.locksByProject[projectID]++
+	return true
+}
+
+// releaseProjectLock returns a reservation made by reserveProjectLock.
+func (s *KnowledgeMemoryService) releaseProjectLock(projectID string) {
+	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
+	if s.locksByProject[projectID]--; s.locksByProject[projectID] == 0 {
+		delete(s.locksByProject, projectID)
+	}
+}
+
 // trySessionLock makes one attempt to take the advisory lock for key. Only a successful attempt keeps
-// its connection, until release is called, so waiting writes do not use up the lock connections.
+// its connection and project reservation, until release is called, so waiting writes use up neither.
 func (s *KnowledgeMemoryService) trySessionLock(ctx context.Context, key string) (release func(), acquired bool, err error) {
+	projectID := tenant.ProjectIDFromContext(ctx)
+	if !s.reserveProjectLock(projectID) {
+		return nil, false, nil
+	}
+	defer func() {
+		if !acquired {
+			s.releaseProjectLock(projectID)
+		}
+	}()
+
 	conn, err := s.lockDB.Conn(ctx)
 	if err != nil {
 		return nil, false, err
@@ -259,25 +304,59 @@ func (s *KnowledgeMemoryService) trySessionLock(ctx context.Context, key string)
 		_ = conn.Close()
 		return nil, false, err
 	}
-	release = func() {
+	closeTx := func() {
 		_ = tx.Rollback()
 		_ = conn.Close()
 	}
 
 	err = tx.NewRaw("SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))", key).Scan(ctx, &acquired)
 	if err != nil || !acquired {
-		release()
+		closeTx()
 		return nil, false, err
 	}
-	return release, true, nil
+	return func() {
+		closeTx()
+		s.releaseProjectLock(projectID)
+	}, true, nil
 }
 
 // PutMemory stores memory in PostgreSQL and processes it into knowledge graph.
 // Writes to the same session and agent run one at a time.
 func (s *KnowledgeMemoryService) PutMemory(ctx context.Context, sessionID, agentID string, mem *memory.Memory, skipProcessing bool) error {
+	// Embed before locking, so a slow embedding provider does not hold up other writes.
+	if err := s.embedMessages(ctx, mem.Messages); err != nil {
+		return err
+	}
 	return s.withSessionLock(ctx, sessionID, agentID, func(ctx context.Context) error {
 		return s.putMemory(ctx, sessionID, agentID, mem, skipProcessing)
 	})
+}
+
+// embedMessages sets the embedding of every message that has content and no embedding yet.
+func (s *KnowledgeMemoryService) embedMessages(ctx context.Context, messages []memory.Message) error {
+	var pending []int
+	var texts []string
+	for i, msg := range messages {
+		if len(msg.Embedding) == 0 && msg.Content != "" {
+			pending = append(pending, i)
+			texts = append(texts, msg.Content)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+
+	embeddings, err := s.embeddingService.GenerateEmbeddings(ctx, texts)
+	if err != nil {
+		return fmt.Errorf("failed to generate message embeddings: %w", err)
+	}
+	if len(embeddings) != len(pending) {
+		return fmt.Errorf("expected %d message embeddings, got %d", len(pending), len(embeddings))
+	}
+	for i, index := range pending {
+		messages[index].Embedding = embeddings[i]
+	}
+	return nil
 }
 
 // putMemory implements PutMemory. The caller must hold the session lock.
@@ -536,7 +615,14 @@ func (s *KnowledgeMemoryService) deleteFromKnowledgeGraph(ctx context.Context, s
 
 // reindexMessages adds the available messages that the graph no longer holds back to it.
 func (s *KnowledgeMemoryService) reindexMessages(ctx context.Context, sessionID, agentID string, removed *KnowledgeDeleteResult, available []memory.Message) {
-	for _, episode := range episodesToRebuild(removed, available) {
+	episodes := episodesToRebuild(removed, available)
+	for i, episode := range episodes {
+		if ctx.Err() != nil {
+			s.logger.Warn("Ran out of time to rebuild knowledge episodes; the next delete resumes",
+				zap.String("session_id", sessionID),
+				zap.Int("remaining", len(episodes)-i))
+			return
+		}
 		if err := s.processIntoKnowledgeGraph(ctx, &memory.Memory{Messages: episode}, sessionID, agentID); err != nil {
 			s.logger.Warn("Failed to rebuild knowledge episode after deletion",
 				zap.String("session_id", sessionID),

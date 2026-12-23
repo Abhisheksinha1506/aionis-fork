@@ -3,6 +3,7 @@ package knowledge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/aionis-ai/aionis/internal/memory"
+	"github.com/aionis-ai/aionis/internal/numa"
 	"github.com/aionis-ai/aionis/internal/tenant"
 	"github.com/aionis-ai/aionis/internal/zerrors"
 )
@@ -113,4 +115,71 @@ func TestWrites_StopWhenSessionLockIsUnavailable(t *testing.T) {
 	require.ErrorIs(t, err, zerrors.ErrLockAcquisitionFailed)
 	err = svc.PutMemory(context.Background(), "s1", "a1", &memory.Memory{}, false)
 	require.ErrorIs(t, err, zerrors.ErrLockAcquisitionFailed)
+	assert.Empty(t, svc.locksByProject, "failed attempts must return their reservation")
+}
+
+// fakeEmbedder records the texts it embeds and returns embeddings, or err when set.
+type fakeEmbedder struct {
+	numa.EmbeddingService
+	texts      []string
+	embeddings [][]float32
+	err        error
+}
+
+func (f *fakeEmbedder) GenerateEmbeddings(ctx context.Context, texts []string) ([][]float32, error) {
+	f.texts = append(f.texts, texts...)
+	return f.embeddings, f.err
+}
+
+func TestEmbedMessages_BatchesOnlyMissingEmbeddings(t *testing.T) {
+	embedder := &fakeEmbedder{embeddings: [][]float32{{1}, {2}}}
+	svc := &KnowledgeMemoryService{embeddingService: embedder}
+	messages := []memory.Message{{Content: "a"}, {Content: "given", Embedding: []float32{9}}, {}, {Content: "b"}}
+
+	require.NoError(t, svc.embedMessages(context.Background(), messages))
+	assert.Equal(t, []string{"a", "b"}, embedder.texts)
+	assert.Equal(t, []float32{1}, messages[0].Embedding)
+	assert.Equal(t, []float32{9}, messages[1].Embedding)
+	assert.Empty(t, messages[2].Embedding)
+	assert.Equal(t, []float32{2}, messages[3].Embedding)
+}
+
+func TestPutMemory_FailsBeforeLockingWhenEmbeddingFails(t *testing.T) {
+	for name, embedder := range map[string]*fakeEmbedder{
+		"error":       {err: errors.New("provider down")},
+		"wrong count": {embeddings: [][]float32{{1}, {2}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// No lock pool is set, so trying to lock would panic.
+			svc := &KnowledgeMemoryService{embeddingService: embedder}
+			require.Error(t, svc.PutMemory(context.Background(), "s1", "a1", &memory.Memory{Messages: []memory.Message{{Content: "x"}}}, false))
+		})
+	}
+}
+
+func TestReserveProjectLock_CapsEachProjectSeparately(t *testing.T) {
+	require.Less(t, maxLocksPerProject, maxLockConnections)
+	svc := &KnowledgeMemoryService{}
+	for i := 0; i < maxLocksPerProject; i++ {
+		require.True(t, svc.reserveProjectLock("p1"))
+	}
+	assert.False(t, svc.reserveProjectLock("p1"))
+	assert.True(t, svc.reserveProjectLock("p2"))
+
+	svc.releaseProjectLock("p1")
+	assert.True(t, svc.reserveProjectLock("p1"))
+
+	for i := 0; i < maxLocksPerProject; i++ {
+		svc.releaseProjectLock("p1")
+	}
+	svc.releaseProjectLock("p2")
+	assert.Empty(t, svc.locksByProject)
+}
+
+func TestReindexMessages_StopsWhenOutOfTime(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	// No worker client is set, so indexing anything would panic.
+	svc := &KnowledgeMemoryService{logger: zap.NewNop()}
+	svc.reindexMessages(ctx, "s1", "a1", &KnowledgeDeleteResult{}, []memory.Message{{UUID: uuid.New(), Content: "x"}})
 }
