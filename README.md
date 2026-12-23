@@ -106,7 +106,7 @@ Open the embedded Register Console at `http://localhost:8080/console/`.
 ```bash
 curl -X POST http://localhost:8080/control/v1/signup \
   -H "Content-Type: application/json" \
-  -d '{"name":"Acme AI","owner_email":"dev@acme.ai","plan_tier":"free"}'
+  -d '{"name":"Acme AI","owner_email":"dev@acme.ai"}'
 ```
 
 Response returns your one-time `aionis_live_...` API key:
@@ -119,14 +119,32 @@ Response returns your one-time `aionis_live_...` API key:
 }
 ```
 
+New organizations always start on the `free` plan. Verified billing webhooks change the plan. Each new project gets a `default` agent group and a `default` session type; add agents to the group before they use that session type.
+
 ### 2. Control Plane Endpoints (Authenticated via `Bearer aionis_live_...`)
 
 * `GET /control/v1/usage` — View current plan tier, stored messages, monthly episodes, and remaining quota.
-* `POST /control/v1/api-keys` — Create an additional project API key.
+* `POST /control/v1/api-keys` — Create an additional project API key. Defaults to the `session:rw` scope.
 * `DELETE /control/v1/api-keys/:keyId` — Revoke a project API key.
 * `GET /control/v1/project/settings` — Check BYOK embedding status (`has_openai_key`).
 * `PUT /control/v1/project/settings` — Store an AES-256-GCM encrypted `openai_api_key` and `embedding_model`.
 * `GET /control/v1/billing` — View `plan_tier`, `billing_status`, `current_period_end`, and portal/checkout URLs.
+
+API key scopes are enforced:
+
+| Scope | Allows |
+| :--- | :--- |
+| `session:rw` | `/sessions/v1/*` and `GET /control/v1/usage` |
+| `cluster:admin` | `/cluster/v1/*`, `/console/api/*` and `/control/v1/*` |
+
+The signup key holds both scopes. `AIONIS_CLUSTER_API_KEY` cannot call session endpoints. On a self-hosted single-tenant server, use it to create a key for the default project:
+
+```bash
+curl -X POST http://localhost:8080/control/v1/api-keys \
+  -H "Authorization: Bearer $AIONIS_CLUSTER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"agents","scopes":["session:rw"]}'
+```
 
 ### 3. Cluster & Session Endpoints
 
@@ -186,7 +204,8 @@ Connect directly to the SSE/HTTP gateway (`https://api.aionis.dev/mcp` or `http:
       "command": "python",
       "args": ["-m", "internal.mcp.server", "--transport", "stdio"],
       "env": {
-        "AIONIS_BASE_URL": "http://localhost:8080"
+        "AIONIS_BASE_URL": "http://localhost:8080",
+        "AIONIS_API_KEY": "aionis_live_YOUR_KEY"
       }
     }
   }
@@ -208,7 +227,8 @@ All `AIONIS_*` variables also support legacy `AIONIS_*` fallbacks.
 | `AIONIS_WORKER_URL` | `http://127.0.0.1:8091` | Persistent Python FastAPI worker URL |
 | `AIONIS_WORKER_SECRET` | `""` | Shared secret between the API server and the worker. Set the same value on both; neither starts without it unless `AIONIS_ALLOW_DEFAULT_AUTH=true` |
 | `AIONIS_CLUSTER_API_KEY` | `aionis_cluster_default_key` | Super-admin / OSS fallback key |
-| `AIONIS_ALLOW_DEFAULT_AUTH` | `false` | Opt-in to the default dev key and to running without a worker secret |
+| `AIONIS_ALLOW_DEFAULT_AUTH` | `false` | Local development only. Allows the default cluster key, no worker secret, and session calls without an API key (default project) |
+| `AIONIS_API_KEY` | `""` | API key for the local `stdio` MCP server. The HTTP gateway ignores it and uses each caller's own `Authorization` header |
 | `AIONIS_ENCRYPTION_KEY` | `""` | AES-256-GCM secret for BYOK OpenAI keys |
 | `AIONIS_OPEN_SIGNUP` / `AIONIS_SIGNUP_SECRET` | `true` / `""` | Control self-serve `/control/v1/signup` |
 | `AIONIS_STRIPE_WEBHOOK_SECRET` | `""` | Stripe HMAC-SHA256 webhook secret |
