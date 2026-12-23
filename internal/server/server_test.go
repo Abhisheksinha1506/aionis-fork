@@ -321,7 +321,10 @@ func TestValidateAuthConfig(t *testing.T) {
 
 	cfg.Common.Auth.AllowDefaultAuth = false
 	cfg.Common.Auth.ClusterAPIKey = "custom-strong-cluster-key"
-	assert.NoError(t, config.ValidateAuthConfig(cfg), "custom key should pass")
+	assert.ErrorContains(t, config.ValidateAuthConfig(cfg), "worker_secret", "missing worker secret must fail")
+
+	cfg.Common.Numa.WorkerSecret = "custom-strong-worker-secret"
+	assert.NoError(t, config.ValidateAuthConfig(cfg), "custom key and worker secret should pass")
 }
 
 func TestNewHTTPServerTimeoutsAndCORS(t *testing.T) {

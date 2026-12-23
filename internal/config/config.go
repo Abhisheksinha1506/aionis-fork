@@ -359,6 +359,7 @@ type numaConfig struct {
 	OpenAIAPIKey   string      `yaml:"openai_api_key"`  // OpenAI API key for LLM
 	EmbeddingModel string      `yaml:"embedding_model"` // Local embedding model name
 	WorkerURL      string      `yaml:"worker_url"`      // Persistent Python worker base URL
+	WorkerSecret   string      `yaml:"worker_secret"`   // Shared secret sent to the Python worker
 	Neo4j          neo4jConfig `yaml:"neo4j"`           // Neo4j configuration
 }
 
@@ -420,7 +421,8 @@ func ValidateAuth() error {
 	return ValidateAuthConfig(_loaded)
 }
 
-// ValidateAuthConfig rejects empty or default cluster API keys unless AllowDefaultAuth is explicitly enabled.
+// ValidateAuthConfig rejects empty or default cluster API keys and an empty worker secret unless
+// AllowDefaultAuth is explicitly enabled.
 func ValidateAuthConfig(cfg *Config) error {
 	if cfg == nil {
 		return fmt.Errorf("config cannot be nil")
@@ -428,6 +430,9 @@ func ValidateAuthConfig(cfg *Config) error {
 	key := cfg.Common.Auth.ClusterAPIKey
 	if (key == "" || key == DefaultClusterAPIKey) && !cfg.Common.Auth.AllowDefaultAuth {
 		return fmt.Errorf("insecure cluster_api_key: configure a non-default cluster_api_key (or AIONIS_CLUSTER_API_KEY) or set AIONIS_DEV_MODE=true / AIONIS_ALLOW_DEFAULT_AUTH=true for local development")
+	}
+	if cfg.Common.Numa.WorkerSecret == "" && !cfg.Common.Auth.AllowDefaultAuth {
+		return fmt.Errorf("missing worker_secret: configure numa.worker_secret (or AIONIS_WORKER_SECRET) with the same value as the Python worker or set AIONIS_DEV_MODE=true / AIONIS_ALLOW_DEFAULT_AUTH=true for local development")
 	}
 	return nil
 }
@@ -594,6 +599,9 @@ func ApplyEnvOverrides() {
 	}
 	if workerURL := getEnvWithFallback("WORKER_URL"); workerURL != "" {
 		_loaded.Common.Numa.WorkerURL = workerURL
+	}
+	if workerSecret := getEnvWithFallback("WORKER_SECRET"); workerSecret != "" {
+		_loaded.Common.Numa.WorkerSecret = workerSecret
 	}
 	if neo4jURI := getEnvWithFallback("NEO4J_URI"); neo4jURI != "" {
 		_loaded.Common.Numa.Neo4j.URI = neo4jURI

@@ -510,21 +510,18 @@ class AionisKnowledgeService:
                 )
     
     async def delete_messages(self, group_id: str, agent_id: str, message_uuids: List[str],
-                              source_description: str,
-                              oldest_survivor_at: Optional[str] = None) -> Dict[str, Any]:
+                              source_description: str) -> Dict[str, Any]:
         """Delete the episodes holding any of message_uuids, with their entities and relationships.
 
-        Legacy episodes have no message_uuids. They are matched by source_description and deleted only
-        when created before oldest_survivor_at (None: no message survives), since a later one may hold
-        a surviving message.
+        Also deletes every episode stored without message_uuids that matches source_description, since
+        there is no way to tell which messages it holds. The caller re-indexes surviving messages.
 
-        Returns the message UUIDs of each deleted episode and the number of legacy episodes kept.
-        Runs in one transaction; raises on failure with nothing deleted.
+        Returns the message UUIDs of each deleted episode, and the message UUIDs still indexed for the
+        agent. Runs in one transaction; raises on failure with nothing deleted.
         """
         scope = {
             "project_id": self._extract_project_id(group_id),
             "group_id": group_id,
-            "source_description": source_description,
         }
 
         async def work(tx):
@@ -532,14 +529,12 @@ class AionisKnowledgeService:
                 """
                 MATCH (ep:Episode {project_id: $project_id, group_id: $group_id})
                 WHERE (ep.agent_id = $agent_id AND any(id IN ep.message_uuids WHERE id IN $message_uuids))
-                   OR (ep.message_uuids IS NULL AND ep.source_description = $source_description
-                       AND ($oldest_survivor_at IS NULL
-                            OR datetime(ep.created_at) < datetime($oldest_survivor_at)))
+                   OR (ep.message_uuids IS NULL AND ep.source_description = $source_description)
                 RETURN ep.uuid AS uuid, ep.message_uuids AS message_uuids
                 """,
                 agent_id=agent_id,
                 message_uuids=message_uuids,
-                oldest_survivor_at=oldest_survivor_at,
+                source_description=source_description,
                 **scope,
             )
             episodes = await matched.data()
@@ -551,23 +546,24 @@ class AionisKnowledgeService:
                 OPTIONAL MATCH (e:Entity)-[:MENTIONED_IN]->(ep)
                 DETACH DELETE e, ep
                 """,
-                project_id=scope["project_id"],
-                group_id=group_id,
                 episode_uuids=[ep["uuid"] for ep in episodes],
+                **scope,
             )
             await removed.consume()
 
-            legacy = await tx.run(
+            indexed = await tx.run(
                 """
                 MATCH (ep:Episode {project_id: $project_id, group_id: $group_id})
-                WHERE ep.message_uuids IS NULL AND ep.source_description = $source_description
-                RETURN count(ep) AS kept
+                WHERE ep.agent_id = $agent_id
+                UNWIND ep.message_uuids AS id
+                RETURN collect(DISTINCT id) AS message_uuids
                 """,
+                agent_id=agent_id,
                 **scope,
             )
             return {
                 "episodes": [ep["message_uuids"] or [] for ep in episodes],
-                "legacy_episodes_kept": (await legacy.single())["kept"],
+                "indexed_message_uuids": (await indexed.single())["message_uuids"],
             }
 
         async with self.neo4j_driver.session() as session:

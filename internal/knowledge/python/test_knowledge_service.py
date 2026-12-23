@@ -34,19 +34,19 @@ class TestKnowledgeService(unittest.IsolatedAsyncioTestCase):
         matched = MagicMock()
         matched.data = AsyncMock(return_value=[{"uuid": "ep-1", "message_uuids": ["m1", "m2"]}, {"uuid": "old", "message_uuids": None}])
         removed = MagicMock(consume=AsyncMock())
-        legacy = MagicMock()
-        legacy.single = AsyncMock(return_value={"kept": 3})
+        indexed = MagicMock()
+        indexed.single = AsyncMock(return_value={"message_uuids": ["m9"]})
         tx = MagicMock()
-        tx.run = AsyncMock(side_effect=[matched, removed, legacy])
+        tx.run = AsyncMock(side_effect=[matched, removed, indexed])
         
         async def execute_write(work):
             return await work(tx)
 
         self.session.execute_write = execute_write
 
-        result = await self.service.delete_messages(GROUP, "a1", ["m1"], "Session sess-1 Agent a1", "2026-01-01T00:00:00Z")
+        result = await self.service.delete_messages(GROUP, "a1", ["m1"], "Session sess-1 Agent a1")
 
-        self.assertEqual(result, {"episodes": [["m1", "m2"], []], "legacy_episodes_kept": 3})
+        self.assertEqual(result, {"episodes": [["m1", "m2"], []], "indexed_message_uuids": ["m9"]})
         params = tx.run.await_args_list[0].kwargs
         self.assertEqual((params["project_id"], params["group_id"], params["agent_id"]), (PROJECT, GROUP, "a1"))
         self.assertEqual(tx.run.await_args_list[1].kwargs["episode_uuids"], ["ep-1", "old"])

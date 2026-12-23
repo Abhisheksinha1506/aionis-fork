@@ -19,11 +19,12 @@ const defaultWorkerURL = "http://127.0.0.1:8091"
 
 // KnowledgeClient calls the persistent Python knowledge worker over HTTP.
 type KnowledgeClient struct {
-	workerURL   string
-	httpClient  *http.Client
-	logger      *zap.Logger
-	mu          sync.Mutex
-	initialized bool
+	workerURL    string
+	workerSecret string
+	httpClient   *http.Client
+	logger       *zap.Logger
+	mu           sync.Mutex
+	initialized  bool
 }
 
 // KnowledgeEpisodeResult represents the result from adding an episode.
@@ -41,16 +42,14 @@ type KnowledgeDeleteRequest struct {
 	GroupID      string   `json:"group_id"`
 	AgentID      string   `json:"agent_id"`
 	MessageUUIDs []string `json:"message_uuids"`
-	// SourceDescription identifies legacy episodes stored without message UUIDs.
+	// SourceDescription identifies the agent's episodes stored without message UUIDs; all of them are removed.
 	SourceDescription string `json:"source_description"`
-	// OldestSurvivorAt protects legacy episodes that may hold a surviving message; nil means none survive.
-	OldestSurvivorAt *time.Time `json:"oldest_survivor_at"`
 }
 
-// KnowledgeDeleteResult reports what DeleteMessages removed.
+// KnowledgeDeleteResult reports what DeleteMessages removed and what is left for the agent.
 type KnowledgeDeleteResult struct {
-	Episodes           [][]string `json:"episodes"` // message UUIDs held by each removed episode
-	LegacyEpisodesKept int        `json:"legacy_episodes_kept"`
+	Episodes            [][]string `json:"episodes"`              // message UUIDs held by each removed episode
+	IndexedMessageUUIDs []string   `json:"indexed_message_uuids"` // message UUIDs the graph still holds
 }
 
 // KnowledgeSearchResult represents search results.
@@ -106,7 +105,8 @@ func newPooledHTTPClient(timeout time.Duration) *http.Client {
 }
 
 // NewHTTPKnowledgeClient creates a KnowledgeClient backed by the persistent worker HTTP service.
-func NewHTTPKnowledgeClient(workerURL string, timeout time.Duration, logger *zap.Logger) *KnowledgeClient {
+// workerSecret authenticates requests to the worker; it may be empty only when the worker allows it.
+func NewHTTPKnowledgeClient(workerURL, workerSecret string, timeout time.Duration, logger *zap.Logger) *KnowledgeClient {
 	if workerURL == "" {
 		workerURL = os.Getenv("AIONIS_WORKER_URL")
 	}
@@ -120,15 +120,16 @@ func NewHTTPKnowledgeClient(workerURL string, timeout time.Duration, logger *zap
 		logger = zap.NewNop()
 	}
 	return &KnowledgeClient{
-		workerURL:  strings.TrimRight(workerURL, "/"),
-		httpClient: newPooledHTTPClient(timeout),
-		logger:     logger,
+		workerURL:    strings.TrimRight(workerURL, "/"),
+		workerSecret: workerSecret,
+		httpClient:   newPooledHTTPClient(timeout),
+		logger:       logger,
 	}
 }
 
 // NewKnowledgeClient creates a new knowledge graph client using the configured worker URL.
 func NewKnowledgeClient(pythonPath, servicePath, neo4jURI, neo4jUser, neo4jPassword, openaiAPIKey string, logger *zap.Logger) *KnowledgeClient {
-	return NewHTTPKnowledgeClient("", 30*time.Second, logger)
+	return NewHTTPKnowledgeClient("", os.Getenv("AIONIS_WORKER_SECRET"), 30*time.Second, logger)
 }
 
 // Initialize verifies that the persistent Python worker is reachable and healthy.
@@ -321,6 +322,9 @@ func (g *KnowledgeClient) postJSON(ctx context.Context, path string, payload int
 		return fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if g.workerSecret != "" {
+		req.Header.Set("Authorization", "Bearer "+g.workerSecret)
+	}
 
 	resp, err := g.httpClient.Do(req)
 	if err != nil {

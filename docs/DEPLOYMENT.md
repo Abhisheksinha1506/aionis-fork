@@ -27,7 +27,10 @@ cp .env.prod.example .env.prod
 openssl rand -hex 32  # AIONIS_CLUSTER_API_KEY
 openssl rand -hex 32  # AIONIS_ENCRYPTION_KEY (AES-256-GCM for BYOK OpenAI keys)
 openssl rand -hex 32  # AIONIS_SIGNUP_SECRET
+openssl rand -hex 32  # AIONIS_WORKER_SECRET (shared by aionis-server and the worker)
 ```
+
+`AIONIS_WORKER_SECRET` is required. When upgrading an existing deployment, add it to `.env.prod` before restarting, or the stack will not start.
 
 Edit `.env.prod` with your generated secrets, webhook secrets (`AIONIS_STRIPE_WEBHOOK_SECRET`, `AIONIS_RAZORPAY_WEBHOOK_SECRET`), and database credentials.
 

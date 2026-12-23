@@ -1,5 +1,6 @@
 """E2E check: deletes and updates reach both PostgreSQL and the Neo4j knowledge graph."""
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 
 import httpx
@@ -62,4 +63,20 @@ assert_state([], [], ["Serengeti"])
 session("POST", "/knowledge/", user_messages("Okavango"), expected=201)
 assert session("DELETE", "/knowledge/")["deleted_count"] == 1
 assert_state([], [], ["Okavango"])
+# Parallel deletes from one episode must not restore each other's text.
+# Keep the script well under the free plan's 60 requests per minute.
+for first, second, kept in (("Amazon", "Volga", "Mekong"), ("Yukon", "Zambezi", "Orinoco")):
+    session("POST", "/memories/", user_messages(first, second, kept), expected=201)
+    uuids = {m["content"]: m["uuid"] for m in session("GET", "/memories/", last_n=50)["messages"]}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        deletes = [pool.submit(session, "DELETE", "/memories/", {"message_uuids": [uuids[word]]})
+                   for word in (first, second)]
+        assert [d.result()["deleted_count"] for d in deletes] == [1, 1]
+    assert_state([kept], [kept], [first, second])
+    session("DELETE", "/memories/")
+
+worker_url = os.getenv("AIONIS_WORKER_URL", "http://127.0.0.1:8091")
+for path in ("/embed", "/knowledge/search", "/knowledge/delete-messages"):
+    status = httpx.post(worker_url + path, json={}, timeout=10).status_code
+    assert status == 401, f"unauthenticated worker call to {path}: {status}"
 print("Delete and update E2E checks passed")
