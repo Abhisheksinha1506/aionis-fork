@@ -71,7 +71,7 @@ func TestKnowledgeMemoryService_TenantIsolationAcrossProjects(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewHTTPKnowledgeClient(srv.URL, 5*time.Second, zap.NewNop())
+	client := NewHTTPKnowledgeClient(srv.URL, "", 5*time.Second, zap.NewNop())
 	svc := &KnowledgeMemoryService{
 		knowledgeClient: client,
 		logger:          zap.NewNop(),

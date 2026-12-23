@@ -33,7 +33,7 @@ func TestKnowledgeClient_ConcurrentInitializeAndRetry(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewHTTPKnowledgeClient(srv.URL, 2*time.Second, zap.NewNop())
+	client := NewHTTPKnowledgeClient(srv.URL, "", 2*time.Second, zap.NewNop())
 	ctx := context.Background()
 
 	require.Error(t, client.Initialize(ctx))
@@ -117,7 +117,7 @@ func TestKnowledgeClient_AddEpisodeSearchAndEpisodes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewHTTPKnowledgeClient(srv.URL, 5*time.Second, zap.NewNop())
+	client := NewHTTPKnowledgeClient(srv.URL, "", 5*time.Second, zap.NewNop())
 	ctx := context.Background()
 	require.NoError(t, client.Initialize(ctx))
 
@@ -153,7 +153,7 @@ func TestKnowledgeClient_TimeoutAndErrors(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewHTTPKnowledgeClient(srv.URL, 50*time.Millisecond, zap.NewNop())
+	client := NewHTTPKnowledgeClient(srv.URL, "", 50*time.Millisecond, zap.NewNop())
 	require.NoError(t, client.Initialize(context.Background()))
 
 	_, err := client.Search(context.Background(), "slow", nil, 5)

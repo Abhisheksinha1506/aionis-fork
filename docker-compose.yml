@@ -49,12 +49,13 @@ services:
     environment:
       AIONIS_WORKER_HOST: "0.0.0.0"
       AIONIS_WORKER_PORT: "8091"
+      AIONIS_ALLOW_DEFAULT_AUTH: "true"  # Local development only; set AIONIS_WORKER_SECRET otherwise
       AIONIS_EMBEDDING_MODEL: "all-MiniLM-L6-v2"
       AIONIS_NEO4J_URI: "bolt://neo4j:7687"
       AIONIS_NEO4J_USERNAME: "neo4j"
       AIONIS_NEO4J_PASSWORD: "password"
     ports:
-      - "8091:8091"
+      - "127.0.0.1:8091:8091"
     depends_on:
       neo4j:
         condition: service_healthy

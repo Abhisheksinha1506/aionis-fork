@@ -3,6 +3,7 @@ package knowledge
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -16,6 +17,16 @@ import (
 	"github.com/aionis-ai/aionis/internal/memory"
 	"github.com/aionis-ai/aionis/internal/numa"
 	"github.com/aionis-ai/aionis/internal/tenant"
+	"github.com/aionis-ai/aionis/internal/zerrors"
+)
+
+const (
+	// maxLockConnections bounds the PostgreSQL connections used only to hold session locks.
+	maxLockConnections = 10
+	// lockWaitTimeout is how long a write waits for another write to the same session and agent.
+	lockWaitTimeout = 30 * time.Second
+	// lockRetryInterval is the delay between attempts to take a session lock.
+	lockRetryInterval = 50 * time.Millisecond
 )
 
 // initializeDatabase initializes PostgreSQL database connection
@@ -57,6 +68,7 @@ type KnowledgeMemoryService struct {
 	embeddingService numa.EmbeddingService
 	tokenCounter     memory.TokenCounter
 	db               *bun.DB // PostgreSQL for sessions/users only
+	lockDB           *bun.DB // Separate pool for session locks, so waiting writes cannot starve db
 	config           *KnowledgeMemoryServiceConfig
 	logger           *zap.Logger
 
@@ -80,6 +92,7 @@ type KnowledgeMemoryServiceConfig struct {
 	PythonPath           string // Path to Python executable in .venv
 	KnowledgeServicePath string // Path to our Python extraction service
 	WorkerURL            string // Persistent Python worker URL (e.g. http://127.0.0.1:8091)
+	WorkerSecret         string // Shared secret sent to the Python worker
 
 	// Embedding configuration
 	EmbeddingConfig  numa.EmbeddingServiceConfig
@@ -116,10 +129,17 @@ func NewKnowledgeMemoryService(config *KnowledgeMemoryServiceConfig, logger *zap
 		return nil, fmt.Errorf("failed to initialize PostgreSQL database: %w", err)
 	}
 
+	lockDB, err := initializeDatabase(config.DatabaseURL, maxLockConnections)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("failed to initialize PostgreSQL lock connections: %w", err)
+	}
+
 	// Initialize embedding service
 	embeddingService, err := numa.NewEmbeddingService(config.EmbeddingConfig)
 	if err != nil {
 		db.Close()
+		lockDB.Close()
 		return nil, fmt.Errorf("failed to initialize embedding service: %w", err)
 	}
 
@@ -132,6 +152,7 @@ func NewKnowledgeMemoryService(config *KnowledgeMemoryServiceConfig, logger *zap
 	// Initialize Knowledge client
 	knowledgeClient := NewHTTPKnowledgeClient(
 		config.WorkerURL,
+		config.WorkerSecret,
 		0,
 		logger,
 	)
@@ -141,6 +162,7 @@ func NewKnowledgeMemoryService(config *KnowledgeMemoryServiceConfig, logger *zap
 		embeddingService: embeddingService,
 		tokenCounter:     tokenCounter,
 		db:               db,
+		lockDB:           lockDB,
 		config:           config,
 		logger:           logger,
 		pgStore:          pgStore,
@@ -172,10 +194,13 @@ func (s *KnowledgeMemoryService) StartupHealthCheck(ctx context.Context) error {
 
 // Close closes the knowledge memory service and cleans up resources
 func (s *KnowledgeMemoryService) Close(ctx context.Context) error {
-	if s.db != nil {
-		return s.db.Close()
+	var errs []error
+	for _, db := range []*bun.DB{s.db, s.lockDB} {
+		if db != nil {
+			errs = append(errs, db.Close())
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // HealthCheck performs a health check
@@ -193,8 +218,70 @@ func (s *KnowledgeMemoryService) HealthCheck(ctx context.Context) error {
 	return nil
 }
 
-// PutMemory stores memory in PostgreSQL and processes it into knowledge graph
+// withSessionLock runs work while holding a PostgreSQL advisory lock for the caller's project, session
+// and agent, so graph and message writes from any server instance cannot interleave. It returns an
+// ErrLockAcquisitionFailed error without running work if the lock is not free within lockWaitTimeout.
+//
+// A client disconnect stops the wait but not work: abandoning a worker call would release the lock while
+// the worker may still be writing.
+func (s *KnowledgeMemoryService) withSessionLock(ctx context.Context, sessionID, agentID string, work func(ctx context.Context) error) error {
+	waitCtx, cancel := context.WithTimeout(ctx, lockWaitTimeout)
+	defer cancel()
+
+	key := fmt.Sprintf("%q/%q", tenant.NamespaceGroupID(ctx, sessionID), agentID)
+	for {
+		release, acquired, err := s.trySessionLock(waitCtx, key)
+		if err != nil {
+			return zerrors.NewAdvisoryLockError(err)
+		}
+		if acquired {
+			defer release()
+			return work(context.WithoutCancel(ctx))
+		}
+		select {
+		case <-waitCtx.Done():
+			return zerrors.NewAdvisoryLockError(waitCtx.Err())
+		case <-time.After(lockRetryInterval):
+		}
+	}
+}
+
+// trySessionLock makes one attempt to take the advisory lock for key. Only a successful attempt keeps
+// its connection, until release is called, so waiting writes do not use up the lock connections.
+func (s *KnowledgeMemoryService) trySessionLock(ctx context.Context, key string) (release func(), acquired bool, err error) {
+	conn, err := s.lockDB.Conn(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	// The transaction holds the lock, so it must not end when ctx does.
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		_ = conn.Close()
+		return nil, false, err
+	}
+	release = func() {
+		_ = tx.Rollback()
+		_ = conn.Close()
+	}
+
+	err = tx.NewRaw("SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))", key).Scan(ctx, &acquired)
+	if err != nil || !acquired {
+		release()
+		return nil, false, err
+	}
+	return release, true, nil
+}
+
+// PutMemory stores memory in PostgreSQL and processes it into knowledge graph.
+// Writes to the same session and agent run one at a time.
 func (s *KnowledgeMemoryService) PutMemory(ctx context.Context, sessionID, agentID string, mem *memory.Memory, skipProcessing bool) error {
+	return s.withSessionLock(ctx, sessionID, agentID, func(ctx context.Context) error {
+		return s.putMemory(ctx, sessionID, agentID, mem, skipProcessing)
+	})
+}
+
+// putMemory implements PutMemory. The caller must hold the session lock.
+func (s *KnowledgeMemoryService) putMemory(ctx context.Context, sessionID, agentID string, mem *memory.Memory, skipProcessing bool) error {
 	// Get userID from session for PostgreSQL storage
 	userID, err := s.getUserIDFromSession(ctx, sessionID)
 	if err != nil {
@@ -379,34 +466,37 @@ func (s *KnowledgeMemoryService) UpdateMessages(ctx context.Context, sessionID, 
 }
 
 // DeleteMessages removes messages from the knowledge graph first and PostgreSQL second, so a graph
-// failure leaves the messages in place and the call can be retried. Graph episodes that also held
-// other messages are rebuilt from the survivors; a rebuild failure is logged, as for writes.
+// failure leaves the messages in place and the call can be retried. Surviving messages that the graph
+// no longer holds are indexed again; a failure there is logged, as for writes, and repaired by the
+// next delete. Writes to the same session and agent run one at a time.
 func (s *KnowledgeMemoryService) DeleteMessages(ctx context.Context, sessionID, agentID string, messageUUIDs []uuid.UUID) error {
 	if len(messageUUIDs) == 0 {
 		return nil
 	}
+	return s.withSessionLock(ctx, sessionID, agentID, func(ctx context.Context) error {
+		return s.deleteMessages(ctx, sessionID, agentID, messageUUIDs)
+	})
+}
 
+// deleteMessages implements DeleteMessages. The caller must hold the session lock.
+func (s *KnowledgeMemoryService) deleteMessages(ctx context.Context, sessionID, agentID string, messageUUIDs []uuid.UUID) error {
 	messages, err := s.pgStore.GetMessages(ctx, sessionID, agentID, "", 0, uuid.Nil)
 	if err != nil {
 		return fmt.Errorf("failed to load session messages: %w", err)
 	}
-	survivors := excludeMessages(messages, messageUUIDs)
 
-	episodes, err := s.deleteFromKnowledgeGraph(ctx, sessionID, agentID, messageUUIDs, survivors)
+	removed, err := s.deleteFromKnowledgeGraph(ctx, sessionID, agentID, messageUUIDs)
 	if err != nil {
 		return err
 	}
 
-	// Finish even if the caller disconnects: stopping here would lose the graph data of surviving messages.
-	ctx = context.WithoutCancel(ctx)
-
 	if err := s.pgStore.DeleteMessages(ctx, sessionID, agentID, "", messageUUIDs); err != nil {
-		// Nothing was deleted from PostgreSQL, so restore the graph episodes for every message.
-		s.rebuildEpisodes(ctx, sessionID, agentID, episodes, messages)
+		// Nothing was deleted from PostgreSQL, so restore the graph data of every message.
+		s.reindexMessages(ctx, sessionID, agentID, removed, messages)
 		return err
 	}
 
-	s.rebuildEpisodes(ctx, sessionID, agentID, episodes, survivors)
+	s.reindexMessages(ctx, sessionID, agentID, removed, excludeMessages(messages, messageUUIDs))
 	return nil
 }
 
@@ -425,9 +515,9 @@ func excludeMessages(messages []memory.Message, excluded []uuid.UUID) []memory.M
 	return kept
 }
 
-// deleteFromKnowledgeGraph removes graph data derived from messageUUIDs and returns the message UUIDs
-// held by each removed episode.
-func (s *KnowledgeMemoryService) deleteFromKnowledgeGraph(ctx context.Context, sessionID, agentID string, messageUUIDs []uuid.UUID, survivors []memory.Message) ([][]string, error) {
+// deleteFromKnowledgeGraph removes graph data derived from messageUUIDs, and all of the agent's episodes
+// stored without message UUIDs.
+func (s *KnowledgeMemoryService) deleteFromKnowledgeGraph(ctx context.Context, sessionID, agentID string, messageUUIDs []uuid.UUID) (*KnowledgeDeleteResult, error) {
 	if err := s.knowledgeClient.Initialize(ctx); err != nil {
 		return nil, fmt.Errorf("failed to initialize knowledge client: %w", err)
 	}
@@ -441,44 +531,50 @@ func (s *KnowledgeMemoryService) deleteFromKnowledgeGraph(ctx context.Context, s
 	for i, id := range messageUUIDs {
 		req.MessageUUIDs[i] = id.String()
 	}
-	for i := range survivors {
-		if createdAt := survivors[i].CreatedAt; req.OldestSurvivorAt == nil || createdAt.Before(*req.OldestSurvivorAt) {
-			req.OldestSurvivorAt = &createdAt
-		}
-	}
-
-	result, err := s.knowledgeClient.DeleteMessages(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	if result.LegacyEpisodesKept > 0 {
-		s.logger.Warn("Kept knowledge episodes without message UUIDs; they may still contain deleted text",
-			zap.String("session_id", sessionID),
-			zap.String("agent_id", agentID),
-			zap.Int("episodes", result.LegacyEpisodesKept))
-	}
-	return result.Episodes, nil
+	return s.knowledgeClient.DeleteMessages(ctx, req)
 }
 
-// rebuildEpisodes re-creates each removed episode from those of its messages present in available.
-func (s *KnowledgeMemoryService) rebuildEpisodes(ctx context.Context, sessionID, agentID string, episodes [][]string, available []memory.Message) {
-	byUUID := make(map[string]memory.Message, len(available))
-	for _, msg := range available {
-		byUUID[msg.UUID.String()] = msg
-	}
-	for _, episode := range episodes {
-		var remaining []memory.Message
-		for _, id := range episode {
-			if msg, found := byUUID[id]; found {
-				remaining = append(remaining, msg)
-			}
-		}
-		if err := s.processIntoKnowledgeGraph(ctx, &memory.Memory{Messages: remaining}, sessionID, agentID); err != nil {
+// reindexMessages adds the available messages that the graph no longer holds back to it.
+func (s *KnowledgeMemoryService) reindexMessages(ctx context.Context, sessionID, agentID string, removed *KnowledgeDeleteResult, available []memory.Message) {
+	for _, episode := range episodesToRebuild(removed, available) {
+		if err := s.processIntoKnowledgeGraph(ctx, &memory.Memory{Messages: episode}, sessionID, agentID); err != nil {
 			s.logger.Warn("Failed to rebuild knowledge episode after deletion",
 				zap.String("session_id", sessionID),
 				zap.Error(err))
 		}
 	}
+}
+
+// episodesToRebuild groups the available messages missing from the graph into episodes. Messages keep
+// the grouping of their removed episode; a message with no known episode gets its own.
+func episodesToRebuild(removed *KnowledgeDeleteResult, available []memory.Message) [][]memory.Message {
+	missing := make(map[string]memory.Message, len(available))
+	for _, msg := range available {
+		missing[msg.UUID.String()] = msg
+	}
+	for _, id := range removed.IndexedMessageUUIDs {
+		delete(missing, id)
+	}
+
+	var episodes [][]memory.Message
+	for _, uuids := range removed.Episodes {
+		var remaining []memory.Message
+		for _, id := range uuids {
+			if msg, found := missing[id]; found {
+				remaining = append(remaining, msg)
+				delete(missing, id)
+			}
+		}
+		if len(remaining) > 0 {
+			episodes = append(episodes, remaining)
+		}
+	}
+	for _, msg := range available {
+		if _, found := missing[msg.UUID.String()]; found {
+			episodes = append(episodes, []memory.Message{msg})
+		}
+	}
+	return episodes
 }
 
 // Fact methods - not implemented for now (Knowledge handles knowledge graph)

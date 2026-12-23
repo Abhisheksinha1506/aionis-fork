@@ -188,6 +188,7 @@ jobs:
           AIONIS_NEO4J_USERNAME: neo4j
           AIONIS_NEO4J_PASSWORD: password
           AIONIS_WORKER_URL: http://127.0.0.1:8091
+          AIONIS_WORKER_SECRET: ci_worker_secret_test_123456
           AIONIS_CLUSTER_API_KEY: ci_cluster_key_test_123456
           AIONIS_ENCRYPTION_KEY: ci_aes256_encryption_secret_123456
           AIONIS_OPEN_SIGNUP: "true"
