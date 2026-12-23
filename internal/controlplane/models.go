@@ -31,6 +31,22 @@ const (
 	PlanEnterprise = "enterprise"
 )
 
+// Scopes an API key can hold.
+const (
+	ScopeSessionRW    = "session:rw"    // Read and write session memory and knowledge
+	ScopeClusterAdmin = "cluster:admin" // Manage users, agents, sessions, keys, settings and billing
+)
+
+// ValidateScopes returns an error naming the first unsupported scope.
+func ValidateScopes(scopes []string) error {
+	for _, scope := range scopes {
+		if scope != ScopeSessionRW && scope != ScopeClusterAdmin {
+			return fmt.Errorf("unsupported scope %q: use %q or %q", scope, ScopeSessionRW, ScopeClusterAdmin)
+		}
+	}
+	return nil
+}
+
 // Organization represents a tenant organization.
 type Organization struct {
 	bun.BaseModel `bun:"table:organizations,alias:o"`

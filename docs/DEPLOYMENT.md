@@ -71,6 +71,20 @@ Edit `.env.prod` with your generated secrets, webhook secrets (`AIONIS_STRIPE_WE
    docker compose -f docker-compose.prod.yml --env-file .env.prod --profile bundled-db up -d
    ```
 
+### Upgrading an Existing Deployment
+
+Back up Postgres, then re-run `database_setup.sql` **before** starting the new server version. The script is safe to repeat. It makes agent, agent group and session type IDs unique per project, and adds a `default` agent group and session type to every project.
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f database_setup.sql
+```
+
+Check these changes before upgrading:
+
+- API key scopes are now enforced. Keys created without `scopes` hold only `session:rw` and can no longer manage agents, sessions, keys or settings.
+- Session endpoints reject requests without an API key, unless `AIONIS_ALLOW_DEFAULT_AUTH=true`.
+- Request bodies above `common.http.max_request_size` (5 MB by default) return 413.
+
 ---
 
 ## 4. Verify HTTPS Endpoints
@@ -83,7 +97,7 @@ curl -fsS https://api.aionis.dev/health
 curl -fsS -X POST https://api.aionis.dev/control/v1/signup \
   -H "Content-Type: application/json" \
   -H "X-Signup-Secret: $AIONIS_SIGNUP_SECRET" \
-  -d '{"name":"Prod Test Org","owner_email":"ops@aionis.dev","plan_tier":"free"}'
+  -d '{"name":"Prod Test Org","owner_email":"ops@aionis.dev"}'
 
 # 3. Remote MCP Gateway Health / SSE Stream
 curl -iN https://api.aionis.dev/mcp \
