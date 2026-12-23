@@ -1,0 +1,65 @@
+"""E2E check: deletes and updates reach both PostgreSQL and the Neo4j knowledge graph."""
+
+import os
+
+import httpx
+
+SESSION = "/sessions/v1/ci-session"
+SCOPE = {"agent_id": "ci-agent", "user_id": "ci-user"}
+
+client = httpx.Client(
+    base_url=os.getenv("AIONIS_BASE_URL", "http://127.0.0.1:8080"),
+    headers={"Authorization": f"Bearer {os.environ['AIONIS_API_KEY']}"},
+    timeout=30,
+)
+
+
+def call(method, path, params=None, json=None, expected=200):
+    resp = client.request(method, path, params=params, json=json)
+    assert resp.status_code == expected, f"{method} {path}: {resp.status_code} {resp.text}"
+    return resp.json()
+
+
+def session(method, path, json=None, expected=200, **params):
+    return call(method, SESSION + path, {**SCOPE, **params}, json, expected)
+
+
+def assert_state(stored, searchable, not_searchable):
+    messages = session("GET", "/memories/", last_n=50)["messages"]
+    assert sorted(m["content"] for m in messages) == sorted(stored), messages
+    for word in searchable:
+        assert session("GET", "/memories/search", query=word)["total_count"] > 0, f"{word} not searchable"
+    for word in not_searchable:
+        assert session("GET", "/memories/search", query=word)["total_count"] == 0, f"{word} still searchable"
+    return messages
+
+
+def user_messages(*contents):
+    return {"messages": [{"role": "user", "role_type": "user", "content": c} for c in contents]}
+
+
+call("POST", "/cluster/v1/users/", json={"user_id": "ci-user", "name": "CI"}, expected=201)
+call("POST", "/cluster/v1/agents/", json={"agent_id": "ci-agent", "name": "CI", "permission": "crud"}, expected=201)
+call("POST", "/cluster/v1/session-types/", json={"session_type_id": "ci-type", "name": "CI"}, expected=201)
+call("POST", "/cluster/v1/sessions/",
+     json={"session_id": "ci-session", "user_id": "ci-user", "session_type_id": "ci-type"}, expected=201)
+
+# Both messages share one graph episode, so a selective delete must rebuild the survivor.
+session("POST", "/memories/", user_messages("Zanzibar", "Kilimanjaro"), expected=201)
+stored = assert_state(["Zanzibar", "Kilimanjaro"], ["Zanzibar", "Kilimanjaro"], [])
+
+target = next(m["uuid"] for m in stored if m["content"] == "Zanzibar")
+session("DELETE", "/memories/", {"message_uuids": []}, expected=400)
+assert session("DELETE", "/memories/", {"message_uuids": [target]})["deleted_count"] == 1
+assert_state(["Kilimanjaro"], ["Kilimanjaro"], ["Zanzibar"])
+
+session("PUT", "/knowledge/", user_messages("Serengeti"))
+assert_state(["Serengeti"], ["Serengeti"], ["Kilimanjaro"])
+
+assert session("DELETE", "/memories/")["deleted_count"] == 1
+assert_state([], [], ["Serengeti"])
+
+session("POST", "/knowledge/", user_messages("Okavango"), expected=201)
+assert session("DELETE", "/knowledge/")["deleted_count"] == 1
+assert_state([], [], ["Okavango"])
+print("Delete and update E2E checks passed")

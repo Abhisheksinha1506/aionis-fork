@@ -29,6 +29,9 @@ class TestWorkerServer(unittest.TestCase):
         mock_kg.search = AsyncMock(return_value={"results": [], "count": 0})
         mock_kg.get_episodes = AsyncMock(return_value={"episodes": [], "count": 0})
 
+        mock_kg.delete_messages = AsyncMock(return_value={"episodes": [["m1"]], "legacy_episodes_kept": 0})
+
+        self.mock_kg = mock_kg
         worker_server.state.embedding_service = mock_emb
         worker_server.state.knowledge_service = mock_kg
         worker_server.state.neo4j_ready = True
@@ -67,6 +70,17 @@ class TestWorkerServer(unittest.TestCase):
         eps_resp = self.client.post("/knowledge/episodes", json={"group_ids": ["proj:sess"], "last_n": 5})
         self.assertEqual(eps_resp.status_code, 200)
         self.assertEqual(eps_resp.json()["count"], 0)
+
+    def test_delete_messages_route(self):
+        body = {"group_id": "proj:sess", "agent_id": "a1", "message_uuids": ["m1"], "source_description": "src"}
+        resp = self.client.post("/knowledge/delete-messages", json=body)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["episodes"], [["m1"]])
+        self.mock_kg.delete_messages.assert_awaited_once_with(**body, oldest_survivor_at=None)
+
+        for missing in ("group_id", "agent_id", "message_uuids"):
+            bad = {**body, missing: [] if missing == "message_uuids" else ""}
+            self.assertEqual(self.client.post("/knowledge/delete-messages", json=bad).status_code, 422)
 
 
 if __name__ == "__main__":

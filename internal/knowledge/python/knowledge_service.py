@@ -190,7 +190,6 @@ class InHouseKnowledgeExtractor:
     async def extract_nodes(
         self,
         episode,
-        previous_episodes: List,
         entity_types: Optional[Dict[str, Type]] = None
     ) -> List:
         """Extract nodes from episode"""
@@ -198,10 +197,6 @@ class InHouseKnowledgeExtractor:
         
         # Prepare context for extraction
         context_text = f"Episode: {episode.content}\n"
-        if previous_episodes:
-            context_text += "Previous episodes:\n"
-            for prev_ep in previous_episodes[-3:]:  # Last 3 episodes
-                context_text += f"- {prev_ep.content[:100]}...\n"
         
         # Extract entities using our LLM client
         messages = [Message(role="user", content=context_text)]
@@ -228,8 +223,7 @@ class InHouseKnowledgeExtractor:
     async def extract_edges(
         self,
         nodes: List,
-        episode,
-        previous_episodes: List
+        episode
     ) -> List:
         """Extract edges from nodes and episode"""
         from knowledge_models import EdgeNode, utc_now
@@ -320,11 +314,6 @@ class AionisKnowledgeService:
         self.neo4j_driver = None
         self.knowledge_extractor = InHouseKnowledgeExtractor()
         self.embedder = AionisEmbedder()
-        
-        # In-memory storage for testing
-        self.episodes = {}
-        self.entities = {}
-        self.edges = {}
     
     async def initialize(self) -> bool:
         """Initialize the service"""
@@ -361,6 +350,7 @@ class AionisKnowledgeService:
             # Create indexes for better performance
             try:
                 await session.run("CREATE INDEX episode_uuid IF NOT EXISTS FOR (e:Episode) ON (e.uuid)")
+                await session.run("CREATE INDEX episode_group IF NOT EXISTS FOR (e:Episode) ON (e.group_id)")
                 await session.run("CREATE INDEX entity_uuid IF NOT EXISTS FOR (e:Entity) ON (e.uuid)")
                 await session.run("CREATE INDEX entity_name IF NOT EXISTS FOR (e:Entity) ON (e.name)")
                 await session.run("CREATE INDEX entity_group IF NOT EXISTS FOR (e:Entity) ON (e.group_id)")
@@ -369,8 +359,12 @@ class AionisKnowledgeService:
                 logger.warning(f"Some indexes may already exist: {e}")
     
     async def add_episode(self, name: str, content: str, source_description: str, 
-                         group_id: str = "", episode_type: str = "text") -> Dict[str, Any]:
-        """Add episode to knowledge graph with real extraction"""
+                         group_id: str = "", episode_type: str = "text",
+                         agent_id: str = "", message_uuids: Optional[List[str]] = None) -> Dict[str, Any]:
+        """Add episode to knowledge graph with real extraction.
+
+        agent_id and message_uuids link the episode to its source messages for delete_messages.
+        """
         try:
             from knowledge_models import EpisodicNode, EpisodeType
             
@@ -385,36 +379,21 @@ class AionisKnowledgeService:
                 valid_at=datetime.now(timezone.utc)
             )
             
-            # Store episode
-            self.episodes[episode.uuid] = episode
-            
-            # Extract entities and relationships
-            previous_episodes = [ep for ep in self.episodes.values() 
-                               if ep.group_id == episode.group_id and ep.uuid != episode.uuid]
-            
             # Extract nodes (entities)
             extracted_nodes = await self.knowledge_extractor.extract_nodes(
-                episode=episode,
-                previous_episodes=previous_episodes[-10:]  # Last 10 episodes for context
+                episode=episode
             )
-            
-            # Store extracted entities
-            for node in extracted_nodes:
-                self.entities[node.uuid] = node
             
             # Extract edges (relationships) 
             extracted_edges = await self.knowledge_extractor.extract_edges(
                 nodes=extracted_nodes,
-                episode=episode,
-                previous_episodes=previous_episodes[-10:]
+                episode=episode
             )
             
-            # Store extracted edges
-            for edge in extracted_edges:
-                self.edges[edge.uuid] = edge
-            
             # Save to Neo4j
-            await self._save_episode_to_neo4j(episode, extracted_nodes, extracted_edges)
+            await self._save_episode_to_neo4j(
+                episode, extracted_nodes, extracted_edges, agent_id, message_uuids or None
+            )
             
             logger.info(f"Episode processed: {episode.uuid}, nodes: {len(extracted_nodes)}, edges: {len(extracted_edges)}")
             
@@ -438,7 +417,7 @@ class AionisKnowledgeService:
             return group_id.split(":", 1)[0]
         return "00000000-0000-0000-0000-000000000001"
 
-    async def _save_episode_to_neo4j(self, episode, nodes, edges):
+    async def _save_episode_to_neo4j(self, episode, nodes, edges, agent_id="", message_uuids=None):
         """Save episode, nodes, and edges to Neo4j"""
         project_id = self._extract_project_id(episode.group_id)
         async with self.neo4j_driver.session() as session:
@@ -453,7 +432,9 @@ class AionisKnowledgeService:
                     source: $source,
                     source_description: $source_description,
                     created_at: $created_at,
-                    valid_at: $valid_at
+                    valid_at: $valid_at,
+                    agent_id: $agent_id,
+                    message_uuids: $message_uuids
                 })
                 """,
                 uuid=episode.uuid,
@@ -463,7 +444,9 @@ class AionisKnowledgeService:
                 source=episode.source if isinstance(episode.source, str) else episode.source.value,
                 source_description=episode.source_description,
                 created_at=episode.created_at.isoformat(),
-                valid_at=episode.valid_at.isoformat()
+                valid_at=episode.valid_at.isoformat(),
+                agent_id=agent_id,
+                message_uuids=message_uuids
             )
             
             # Save entities
@@ -526,6 +509,70 @@ class AionisKnowledgeService:
                     created_at=edge.created_at.isoformat()
                 )
     
+    async def delete_messages(self, group_id: str, agent_id: str, message_uuids: List[str],
+                              source_description: str,
+                              oldest_survivor_at: Optional[str] = None) -> Dict[str, Any]:
+        """Delete the episodes holding any of message_uuids, with their entities and relationships.
+
+        Legacy episodes have no message_uuids. They are matched by source_description and deleted only
+        when created before oldest_survivor_at (None: no message survives), since a later one may hold
+        a surviving message.
+
+        Returns the message UUIDs of each deleted episode and the number of legacy episodes kept.
+        Runs in one transaction; raises on failure with nothing deleted.
+        """
+        scope = {
+            "project_id": self._extract_project_id(group_id),
+            "group_id": group_id,
+            "source_description": source_description,
+        }
+
+        async def work(tx):
+            matched = await tx.run(
+                """
+                MATCH (ep:Episode {project_id: $project_id, group_id: $group_id})
+                WHERE (ep.agent_id = $agent_id AND any(id IN ep.message_uuids WHERE id IN $message_uuids))
+                   OR (ep.message_uuids IS NULL AND ep.source_description = $source_description
+                       AND ($oldest_survivor_at IS NULL
+                            OR datetime(ep.created_at) < datetime($oldest_survivor_at)))
+                RETURN ep.uuid AS uuid, ep.message_uuids AS message_uuids
+                """,
+                agent_id=agent_id,
+                message_uuids=message_uuids,
+                oldest_survivor_at=oldest_survivor_at,
+                **scope,
+            )
+            episodes = await matched.data()
+
+            removed = await tx.run(
+                """
+                MATCH (ep:Episode {project_id: $project_id, group_id: $group_id})
+                WHERE ep.uuid IN $episode_uuids
+                OPTIONAL MATCH (e:Entity)-[:MENTIONED_IN]->(ep)
+                DETACH DELETE e, ep
+                """,
+                project_id=scope["project_id"],
+                group_id=group_id,
+                episode_uuids=[ep["uuid"] for ep in episodes],
+            )
+            await removed.consume()
+
+            legacy = await tx.run(
+                """
+                MATCH (ep:Episode {project_id: $project_id, group_id: $group_id})
+                WHERE ep.message_uuids IS NULL AND ep.source_description = $source_description
+                RETURN count(ep) AS kept
+                """,
+                **scope,
+            )
+            return {
+                "episodes": [ep["message_uuids"] or [] for ep in episodes],
+                "legacy_episodes_kept": (await legacy.single())["kept"],
+            }
+
+        async with self.neo4j_driver.session() as session:
+            return await session.execute_write(work)
+
     async def search(self, query: str, group_ids: Optional[List[str]] = None,
                     num_results: int = 10) -> Dict[str, Any]:
         """Search knowledge graph using semantic and keyword search"""

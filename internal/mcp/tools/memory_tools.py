@@ -163,6 +163,7 @@ class MemoryTools:
                         "message_uuids": {
                             "type": "array",
                             "description": "UUIDs of messages to delete",
+                            "minItems": 1,
                             "items": {
                                 "type": "string"
                             }
@@ -258,16 +259,19 @@ class MemoryTools:
             session_id = validate_identifier(arguments.get("session_id"), "session_id")
             agent_id = validate_identifier(arguments.get("agent_id"), "agent_id")
             user_id = validate_identifier(arguments.get("user_id"), "user_id")
+            message_uuids = arguments.get("message_uuids")
+            if not message_uuids:
+                raise ValueError("message_uuids must contain at least one UUID")
             result = await self.aionis_client.delete_memory(
                 session_id=session_id,
                 agent_id=agent_id,
                 user_id=user_id,
-                message_uuids=arguments["message_uuids"]
+                message_uuids=message_uuids
             )
             
             return [TextContent(
                 type="text",
-                text=f"Successfully deleted {len(arguments['message_uuids'])} memories from session {session_id}"
+                text=f"Successfully deleted {result['deleted_count']} memories from session {session_id}"
             )]
             
         except (AionisAPIError, ValueError) as e:

@@ -122,7 +122,7 @@ func TestKnowledgeClient_AddEpisodeSearchAndEpisodes(t *testing.T) {
 	require.NoError(t, client.Initialize(ctx))
 
 	largeDashContent := "--help " + strings.Repeat("A", 220*1024)
-	epRes, err := client.AddEpisode(ctx, "ep-large", largeDashContent, "unit-test", "sess-1", "conversation")
+	epRes, err := client.AddEpisode(ctx, "ep-large", largeDashContent, "unit-test", "sess-1", "conversation", "agent-1", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "ep-123", epRes.EpisodeUUID)
 	assert.Equal(t, "ep-large", epRes.EpisodeName)
@@ -159,7 +159,7 @@ func TestKnowledgeClient_TimeoutAndErrors(t *testing.T) {
 	_, err := client.Search(context.Background(), "slow", nil, 5)
 	require.Error(t, err)
 
-	_, err = client.AddEpisode(context.Background(), "fail", "body", "", "sess-1", "text")
+	_, err = client.AddEpisode(context.Background(), "fail", "body", "", "sess-1", "text", "agent-1", nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "status 500")
 }

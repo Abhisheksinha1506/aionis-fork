@@ -1,0 +1,173 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"github.com/aionis-ai/aionis/internal/memory"
+)
+
+// storeLikeMemoryService mirrors the Postgres store's limit handling: a negative limit is an error, 0 means all.
+type storeLikeMemoryService struct {
+	mockMemoryService
+	messages []memory.Message
+	readErr  error
+	calls    []string
+}
+
+func (m *storeLikeMemoryService) GetMessages(ctx context.Context, sessionID, agentID string, lastN int, before uuid.UUID) ([]memory.Message, error) {
+	if m.readErr != nil {
+		return nil, m.readErr
+	}
+	if lastN < 0 {
+		return nil, errors.New("lastNMessages cannot be negative")
+	}
+	if lastN > 0 && lastN < len(m.messages) {
+		return m.messages[len(m.messages)-lastN:], nil
+	}
+	return m.messages, nil
+}
+
+func (m *storeLikeMemoryService) GetMemory(ctx context.Context, sessionID, agentID string, lastN int, opts ...memory.FilterOption) (*memory.Memory, error) {
+	if lastN == 0 {
+		lastN = 10
+	}
+	msgs, err := m.GetMessages(ctx, sessionID, agentID, lastN, uuid.Nil)
+	if err != nil {
+		return nil, err
+	}
+	return &memory.Memory{Messages: msgs}, nil
+}
+
+func (m *storeLikeMemoryService) GetMessagesByUUID(ctx context.Context, sessionID, agentID string, ids []uuid.UUID) ([]memory.Message, error) {
+	if m.readErr != nil {
+		return nil, m.readErr
+	}
+	var found []memory.Message
+	for _, msg := range m.messages {
+		for _, id := range ids {
+			if msg.UUID == id {
+				found = append(found, msg)
+				break
+			}
+		}
+	}
+	return found, nil
+}
+
+func (m *storeLikeMemoryService) PutMemory(ctx context.Context, sessionID, agentID string, mem *memory.Memory, skip bool) error {
+	m.calls = append(m.calls, "put")
+	return m.mockMemoryService.PutMemory(ctx, sessionID, agentID, mem, skip)
+}
+
+func (m *storeLikeMemoryService) DeleteMessages(ctx context.Context, sessionID, agentID string, ids []uuid.UUID) error {
+	m.calls = append(m.calls, "delete")
+	return m.mockMemoryService.DeleteMessages(ctx, sessionID, agentID, ids)
+}
+
+const deleteTestQuery = "?agent_id=agent-1&user_id=user-1"
+
+func newDeleteTestService(count int) (*storeLikeMemoryService, []uuid.UUID) {
+	svc := &storeLikeMemoryService{}
+	ids := make([]uuid.UUID, count)
+	for i := range ids {
+		ids[i] = uuid.New()
+		svc.messages = append(svc.messages, memory.Message{UUID: ids[i], Role: "user", Content: "fact"})
+	}
+	return svc, ids
+}
+
+func serveSessionRequest(svc memory.MemoryService, method, path, body string) *httptest.ResponseRecorder {
+	gin.SetMode(gin.TestMode)
+	as := &AppState{MemoryService: svc, Logger: zap.NewNop()}
+	router := gin.New()
+	router.DELETE("/sessions/v1/:sessionId/memories/", deleteMemory(as))
+	router.PUT("/sessions/v1/:sessionId/knowledge/", updateKnowledge(as))
+	router.DELETE("/sessions/v1/:sessionId/knowledge/", deleteKnowledge(as))
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(method, "/sessions/v1/s1/"+path+"/"+deleteTestQuery, strings.NewReader(body)))
+	return w
+}
+
+func requireDeletedCount(t *testing.T, w *httptest.ResponseRecorder, want int) {
+	t.Helper()
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp struct {
+		DeletedCount *int `json:"deleted_count"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.NotNil(t, resp.DeletedCount)
+	assert.Equal(t, want, *resp.DeletedCount)
+}
+
+func TestDelete_WithoutBodyRemovesEveryMessage(t *testing.T) {
+	for _, path := range []string{"memories", "knowledge"} {
+		t.Run(path, func(t *testing.T) {
+			svc, ids := newDeleteTestService(12) // above the default page of 10
+			requireDeletedCount(t, serveSessionRequest(svc, http.MethodDelete, path, ""), 12)
+			assert.Equal(t, ids, svc.deletedUUIDs)
+		})
+	}
+}
+
+func TestDeleteMemory_SelectedUUIDsOnly(t *testing.T) {
+	svc, ids := newDeleteTestService(3)
+	body := `{"message_uuids":["` + ids[1].String() + `","` + uuid.NewString() + `"]}`
+	requireDeletedCount(t, serveSessionRequest(svc, http.MethodDelete, "memories", body), 1)
+	assert.Equal(t, []uuid.UUID{ids[1]}, svc.deletedUUIDs)
+}
+
+func TestDeleteMemory_UnknownUUIDDeletesNothing(t *testing.T) {
+	svc, _ := newDeleteTestService(2)
+	body := `{"message_uuids":["` + uuid.NewString() + `"]}`
+	requireDeletedCount(t, serveSessionRequest(svc, http.MethodDelete, "memories", body), 0)
+	assert.Empty(t, svc.calls)
+}
+
+func TestDeleteMemory_InvalidBodyDeletesNothing(t *testing.T) {
+	for _, body := range []string{`{`, `null`, `{}`, `{"message_uuids":null}`, `{"message_uuids":[]}`, `{"message_uuids":["nope"]}`} {
+		t.Run(body, func(t *testing.T) {
+			svc, _ := newDeleteTestService(2)
+			w := serveSessionRequest(svc, http.MethodDelete, "memories", body)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Empty(t, svc.calls)
+		})
+	}
+}
+
+func TestDelete_ReadFailureIsReported(t *testing.T) {
+	for _, path := range []string{"memories", "knowledge"} {
+		t.Run(path, func(t *testing.T) {
+			svc, _ := newDeleteTestService(1)
+			svc.readErr = errors.New("db down")
+			assert.Equal(t, http.StatusInternalServerError, serveSessionRequest(svc, http.MethodDelete, path, "").Code)
+			assert.Empty(t, svc.calls)
+		})
+	}
+}
+
+func TestUpdateKnowledge_StoresNewMessagesBeforeDeletingOld(t *testing.T) {
+	const body = `{"messages":[{"role":"user","content":"new"}]}`
+
+	svc, ids := newDeleteTestService(12)
+	require.Equal(t, http.StatusOK, serveSessionRequest(svc, http.MethodPut, "knowledge", body).Code)
+	assert.Equal(t, []string{"put", "delete"}, svc.calls)
+	assert.Equal(t, ids, svc.deletedUUIDs)
+
+	failing, _ := newDeleteTestService(2)
+	failing.putMemErr = errors.New("write failed")
+	require.Equal(t, http.StatusInternalServerError, serveSessionRequest(failing, http.MethodPut, "knowledge", body).Code)
+	assert.Empty(t, failing.deletedUUIDs)
+}

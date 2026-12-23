@@ -36,6 +36,23 @@ type KnowledgeEpisodeResult struct {
 	EdgeUUIDs    []string `json:"edge_uuids"`
 }
 
+// KnowledgeDeleteRequest selects the graph data to remove for one agent within one tenant-scoped group.
+type KnowledgeDeleteRequest struct {
+	GroupID      string   `json:"group_id"`
+	AgentID      string   `json:"agent_id"`
+	MessageUUIDs []string `json:"message_uuids"`
+	// SourceDescription identifies legacy episodes stored without message UUIDs.
+	SourceDescription string `json:"source_description"`
+	// OldestSurvivorAt protects legacy episodes that may hold a surviving message; nil means none survive.
+	OldestSurvivorAt *time.Time `json:"oldest_survivor_at"`
+}
+
+// KnowledgeDeleteResult reports what DeleteMessages removed.
+type KnowledgeDeleteResult struct {
+	Episodes           [][]string `json:"episodes"` // message UUIDs held by each removed episode
+	LegacyEpisodesKept int        `json:"legacy_episodes_kept"`
+}
+
 // KnowledgeSearchResult represents search results.
 type KnowledgeSearchResult struct {
 	Results []KnowledgeEdge `json:"results"`
@@ -141,7 +158,8 @@ func (g *KnowledgeClient) IsInitialized() bool {
 }
 
 // AddEpisode adds an episode to the knowledge graph via the worker HTTP API.
-func (g *KnowledgeClient) AddEpisode(ctx context.Context, name, content, sourceDescription, groupID, episodeType string) (*KnowledgeEpisodeResult, error) {
+// agentID and messageUUIDs link the episode to its source messages so DeleteMessages can find it.
+func (g *KnowledgeClient) AddEpisode(ctx context.Context, name, content, sourceDescription, groupID, episodeType, agentID string, messageUUIDs []string) (*KnowledgeEpisodeResult, error) {
 	if !g.IsInitialized() {
 		return nil, fmt.Errorf("knowledge extraction client not initialized")
 	}
@@ -151,17 +169,21 @@ func (g *KnowledgeClient) AddEpisode(ctx context.Context, name, content, sourceD
 	}
 
 	reqBody := struct {
-		Name              string `json:"name"`
-		Content           string `json:"content"`
-		SourceDescription string `json:"source_description"`
-		GroupID           string `json:"group_id"`
-		EpisodeType       string `json:"episode_type"`
+		Name              string   `json:"name"`
+		Content           string   `json:"content"`
+		SourceDescription string   `json:"source_description"`
+		GroupID           string   `json:"group_id"`
+		EpisodeType       string   `json:"episode_type"`
+		AgentID           string   `json:"agent_id"`
+		MessageUUIDs      []string `json:"message_uuids"`
 	}{
 		Name:              name,
 		Content:           content,
 		SourceDescription: sourceDescription,
 		GroupID:           groupID,
 		EpisodeType:       episodeType,
+		AgentID:           agentID,
+		MessageUUIDs:      messageUUIDs,
 	}
 
 	var result KnowledgeEpisodeResult
@@ -174,6 +196,20 @@ func (g *KnowledgeClient) AddEpisode(ctx context.Context, name, content, sourceD
 		zap.Int("nodesCreated", result.NodesCreated),
 		zap.Int("edgesCreated", result.EdgesCreated))
 
+	return &result, nil
+}
+
+// DeleteMessages removes every episode, entity, and relationship derived from the given messages.
+// The result lists the removed episodes, which may also have held messages that were not deleted.
+func (g *KnowledgeClient) DeleteMessages(ctx context.Context, req KnowledgeDeleteRequest) (*KnowledgeDeleteResult, error) {
+	if !g.IsInitialized() {
+		return nil, fmt.Errorf("knowledge client not initialized")
+	}
+
+	var result KnowledgeDeleteResult
+	if err := g.postJSON(ctx, "/knowledge/delete-messages", req, &result); err != nil {
+		return nil, fmt.Errorf("failed to delete messages from knowledge graph: %w", err)
+	}
 	return &result, nil
 }
 
