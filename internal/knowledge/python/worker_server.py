@@ -54,6 +54,16 @@ class AddEpisodeRequest(BaseModel):
     source_description: str = ""
     group_id: str = ""
     episode_type: str = "text"
+    agent_id: str = ""
+    message_uuids: List[str] = Field(default_factory=list)
+
+
+class DeleteMessagesRequest(BaseModel):
+    group_id: str = Field(..., min_length=1)
+    agent_id: str = Field(..., min_length=1)
+    message_uuids: List[str] = Field(..., min_length=1)
+    source_description: str = Field(..., min_length=1)
+    oldest_survivor_at: Optional[str] = None
 
 
 class SearchKnowledgeRequest(BaseModel):
@@ -154,6 +164,21 @@ async def add_episode(req: AddEpisodeRequest) -> Dict[str, Any]:
         source_description=req.source_description,
         group_id=req.group_id,
         episode_type=req.episode_type or "text",
+        agent_id=req.agent_id,
+        message_uuids=req.message_uuids,
+    )
+
+
+@app.post("/knowledge/delete-messages")
+async def delete_messages(req: DeleteMessagesRequest) -> Dict[str, Any]:
+    if not state.neo4j_ready or state.knowledge_service is None:
+        raise HTTPException(status_code=503, detail="Knowledge service not initialized")
+    return await state.knowledge_service.delete_messages(
+        group_id=req.group_id,
+        agent_id=req.agent_id,
+        message_uuids=req.message_uuids,
+        source_description=req.source_description,
+        oldest_survivor_at=req.oldest_survivor_at,
     )
 
 

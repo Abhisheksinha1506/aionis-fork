@@ -74,7 +74,12 @@ func (m *mockMemoryService) SearchMemory(ctx context.Context, query *memory.Memo
 	return &memory.MemorySearchResult{TotalCount: 0}, nil
 }
 func (m *mockMemoryService) GetMessages(ctx context.Context, sessionID, agentID string, lastNMessages int, beforeUUID uuid.UUID) ([]memory.Message, error) {
-	return nil, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.getMemRes != nil {
+		return m.getMemRes.Messages, m.getMemErr
+	}
+	return nil, m.getMemErr
 }
 func (m *mockMemoryService) GetMessageList(ctx context.Context, sessionID, agentID string, pageNumber, pageSize int) (*memory.MessageListResponse, error) {
 	return &memory.MessageListResponse{}, nil

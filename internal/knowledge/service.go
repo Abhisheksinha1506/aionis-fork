@@ -219,6 +219,11 @@ func (s *KnowledgeMemoryService) PutMemory(ctx context.Context, sessionID, agent
 	return nil
 }
 
+// episodeSourceDescription labels the episodes an agent creates in a session.
+func episodeSourceDescription(sessionID, agentID string) string {
+	return fmt.Sprintf("Session %s Agent %s", sessionID, agentID)
+}
+
 // processIntoKnowledgeGraph processes messages into the knowledge graph
 func (s *KnowledgeMemoryService) processIntoKnowledgeGraph(ctx context.Context, mem *memory.Memory, sessionID, agentID string) error {
 	if len(mem.Messages) == 0 {
@@ -237,7 +242,9 @@ func (s *KnowledgeMemoryService) processIntoKnowledgeGraph(ctx context.Context, 
 
 	// Combine all messages into episode content
 	var contentParts []string
+	messageUUIDs := make([]string, 0, len(mem.Messages))
 	for _, msg := range mem.Messages {
+		messageUUIDs = append(messageUUIDs, msg.UUID.String())
 		contentParts = append(contentParts, fmt.Sprintf("%s: %s", msg.Role, msg.Content))
 	}
 	content := strings.Join(contentParts, "\n")
@@ -255,7 +262,7 @@ func (s *KnowledgeMemoryService) processIntoKnowledgeGraph(ctx context.Context, 
 		zap.Int("content_length", len(content)))
 
 	// Add episode to knowledge graph with session-scoped groupID
-	result, err := s.knowledgeClient.AddEpisode(ctx, episodeName, content, fmt.Sprintf("Session %s Agent %s", sessionID, agentID), groupID, "conversation")
+	result, err := s.knowledgeClient.AddEpisode(ctx, episodeName, content, episodeSourceDescription(sessionID, agentID), groupID, "conversation", agentID, messageUUIDs)
 	if err != nil {
 		s.logger.Error("Knowledge graph processing failed",
 			zap.Error(err),
@@ -371,8 +378,107 @@ func (s *KnowledgeMemoryService) UpdateMessages(ctx context.Context, sessionID, 
 	return s.pgStore.UpdateMessages(ctx, sessionID, agentID, "", messages, includeContent)
 }
 
+// DeleteMessages removes messages from the knowledge graph first and PostgreSQL second, so a graph
+// failure leaves the messages in place and the call can be retried. Graph episodes that also held
+// other messages are rebuilt from the survivors; a rebuild failure is logged, as for writes.
 func (s *KnowledgeMemoryService) DeleteMessages(ctx context.Context, sessionID, agentID string, messageUUIDs []uuid.UUID) error {
-	return s.pgStore.DeleteMessages(ctx, sessionID, agentID, "", messageUUIDs)
+	if len(messageUUIDs) == 0 {
+		return nil
+	}
+
+	messages, err := s.pgStore.GetMessages(ctx, sessionID, agentID, "", 0, uuid.Nil)
+	if err != nil {
+		return fmt.Errorf("failed to load session messages: %w", err)
+	}
+	survivors := excludeMessages(messages, messageUUIDs)
+
+	episodes, err := s.deleteFromKnowledgeGraph(ctx, sessionID, agentID, messageUUIDs, survivors)
+	if err != nil {
+		return err
+	}
+
+	// Finish even if the caller disconnects: stopping here would lose the graph data of surviving messages.
+	ctx = context.WithoutCancel(ctx)
+
+	if err := s.pgStore.DeleteMessages(ctx, sessionID, agentID, "", messageUUIDs); err != nil {
+		// Nothing was deleted from PostgreSQL, so restore the graph episodes for every message.
+		s.rebuildEpisodes(ctx, sessionID, agentID, episodes, messages)
+		return err
+	}
+
+	s.rebuildEpisodes(ctx, sessionID, agentID, episodes, survivors)
+	return nil
+}
+
+// excludeMessages returns the messages whose UUID is not in excluded, preserving order.
+func excludeMessages(messages []memory.Message, excluded []uuid.UUID) []memory.Message {
+	skip := make(map[uuid.UUID]struct{}, len(excluded))
+	for _, id := range excluded {
+		skip[id] = struct{}{}
+	}
+	var kept []memory.Message
+	for _, msg := range messages {
+		if _, found := skip[msg.UUID]; !found {
+			kept = append(kept, msg)
+		}
+	}
+	return kept
+}
+
+// deleteFromKnowledgeGraph removes graph data derived from messageUUIDs and returns the message UUIDs
+// held by each removed episode.
+func (s *KnowledgeMemoryService) deleteFromKnowledgeGraph(ctx context.Context, sessionID, agentID string, messageUUIDs []uuid.UUID, survivors []memory.Message) ([][]string, error) {
+	if err := s.knowledgeClient.Initialize(ctx); err != nil {
+		return nil, fmt.Errorf("failed to initialize knowledge client: %w", err)
+	}
+
+	req := KnowledgeDeleteRequest{
+		GroupID:           tenant.NamespaceGroupID(ctx, sessionID),
+		AgentID:           agentID,
+		MessageUUIDs:      make([]string, len(messageUUIDs)),
+		SourceDescription: episodeSourceDescription(sessionID, agentID),
+	}
+	for i, id := range messageUUIDs {
+		req.MessageUUIDs[i] = id.String()
+	}
+	for i := range survivors {
+		if createdAt := survivors[i].CreatedAt; req.OldestSurvivorAt == nil || createdAt.Before(*req.OldestSurvivorAt) {
+			req.OldestSurvivorAt = &createdAt
+		}
+	}
+
+	result, err := s.knowledgeClient.DeleteMessages(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if result.LegacyEpisodesKept > 0 {
+		s.logger.Warn("Kept knowledge episodes without message UUIDs; they may still contain deleted text",
+			zap.String("session_id", sessionID),
+			zap.String("agent_id", agentID),
+			zap.Int("episodes", result.LegacyEpisodesKept))
+	}
+	return result.Episodes, nil
+}
+
+// rebuildEpisodes re-creates each removed episode from those of its messages present in available.
+func (s *KnowledgeMemoryService) rebuildEpisodes(ctx context.Context, sessionID, agentID string, episodes [][]string, available []memory.Message) {
+	byUUID := make(map[string]memory.Message, len(available))
+	for _, msg := range available {
+		byUUID[msg.UUID.String()] = msg
+	}
+	for _, episode := range episodes {
+		var remaining []memory.Message
+		for _, id := range episode {
+			if msg, found := byUUID[id]; found {
+				remaining = append(remaining, msg)
+			}
+		}
+		if err := s.processIntoKnowledgeGraph(ctx, &memory.Memory{Messages: remaining}, sessionID, agentID); err != nil {
+			s.logger.Warn("Failed to rebuild knowledge episode after deletion",
+				zap.String("session_id", sessionID),
+				zap.Error(err))
+		}
+	}
 }
 
 // Fact methods - not implemented for now (Knowledge handles knowledge graph)

@@ -132,6 +132,7 @@ Response returns your one-time `aionis_live_...` API key:
 
 * **Cluster Management (`/cluster/v1/*`):** `users`, `agents`, `agent-groups`, `session-types`, `sessions`, and `monitoring`.
 * **Session Memory (`/sessions/v1/:sessionId/memories/*`):** `GET /`, `POST /`, `GET /search`, `DELETE /` (requires `?agent_id=...&user_id=...`).
+  * `DELETE /` without a body deletes all of the agent's messages in the session. Send `{"message_uuids":["..."]}` to delete only those messages. Both forms also remove the derived knowledge graph data and return `deleted_count`.
 * **Session Knowledge (`/sessions/v1/:sessionId/knowledge/*`):** `GET /`, `POST /`, `PUT /`, `DELETE /`.
 
 ```bash

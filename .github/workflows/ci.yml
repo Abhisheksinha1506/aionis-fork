@@ -103,8 +103,10 @@ jobs:
         run: |
           python3 -m unittest \
             internal/mcp/tools/test_validation.py \
+            internal/mcp/tools/test_delete_memory.py \
             internal/mcp/test_auth_forwarding.py \
-            internal/knowledge/python/test_worker_server.py
+            internal/knowledge/python/test_worker_server.py \
+            internal/knowledge/python/test_knowledge_service.py
           python3 -m unittest discover -s sdks/python/tests
 
   typescript-sdk-test:
@@ -173,7 +175,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
           PGPASSWORD=aionis_pass psql -h 127.0.0.1 -U aionis -d aionis -c "CREATE EXTENSION IF NOT EXISTS vector;"
-          PGPASSWORD=aionis_pass psql -h 127.0.0.1 -U aionis -d aionis -f database_setup.sql
+          PGPASSWORD=aionis_pass psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U aionis -d aionis -f database_setup.sql
 
       - name: Start worker and aionis-server and run E2E HTTP checks
         env:
@@ -219,6 +221,8 @@ jobs:
           API_KEY=$(echo "$SIGNUP_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin)['api_key'])")
 
           curl -fsS http://127.0.0.1:8080/control/v1/usage -H "Authorization: Bearer $API_KEY"
+          # Runs before the fake OpenAI key is stored, because writes use that key for embeddings.
+          AIONIS_API_KEY="$API_KEY" python3 .github/scripts/e2e_delete_memory.py
           curl -fsS -X PUT http://127.0.0.1:8080/control/v1/project/settings \
             -H "Authorization: Bearer $API_KEY" \
             -H "Content-Type: application/json" \

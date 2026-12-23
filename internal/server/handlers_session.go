@@ -1,6 +1,11 @@
 package server
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -95,6 +100,44 @@ func createMemory(as *AppState) gin.HandlerFunc {
 	}
 }
 
+// allMessages is the GetMessages limit that returns every message in a session.
+const allMessages = 0
+
+// messagesToDelete resolves the messages targeted by a delete request. An empty body targets every
+// message the agent stored in the session; otherwise only the listed message_uuids that exist there.
+func messagesToDelete(ctx context.Context, svc memory.MemoryService, sessionID, agentID string, uuids []uuid.UUID) ([]memory.Message, error) {
+	if uuids == nil {
+		return svc.GetMessages(ctx, sessionID, agentID, allMessages, uuid.Nil)
+	}
+	return svc.GetMessagesByUUID(ctx, sessionID, agentID, uuids)
+}
+
+// parseDeleteBody returns nil when the body is empty and the requested message UUIDs otherwise.
+// A non-empty body without message_uuids is an error, so a malformed request never deletes everything.
+func parseDeleteBody(c *gin.Context) ([]uuid.UUID, error) {
+	if c.Request.Body == nil {
+		return nil, nil
+	}
+	body, err := c.GetRawData()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read request body: %w", err)
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil, nil
+	}
+
+	var req struct {
+		MessageUUIDs []uuid.UUID `json:"message_uuids"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, fmt.Errorf("invalid request body: %w", err)
+	}
+	if len(req.MessageUUIDs) == 0 {
+		return nil, errors.New("message_uuids must contain at least one UUID; omit the body to delete all messages")
+	}
+	return req.MessageUUIDs, nil
+}
+
 func deleteMemory(as *AppState) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		sessionID := c.Param("sessionId")
@@ -106,28 +149,29 @@ func deleteMemory(as *AppState) gin.HandlerFunc {
 			return
 		}
 
+		requested, err := parseDeleteBody(c)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
 		ctx := c.Request.Context()
-		messages, err := as.MemoryService.GetMessages(ctx, sessionID, agentID, -1, uuid.Nil)
+		messages, err := messagesToDelete(ctx, as.MemoryService, sessionID, agentID, requested)
 		if err != nil {
 			as.Logger.Error("Failed to get messages for deletion", zap.String("session_id", sessionID), zap.Error(err))
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete memory"})
 			return
 		}
 
-		var messageUUIDs []uuid.UUID
-		for _, msg := range messages {
-			messageUUIDs = append(messageUUIDs, msg.UUID)
-		}
-
-		if len(messageUUIDs) > 0 {
-			if err := as.MemoryService.DeleteMessages(ctx, sessionID, agentID, messageUUIDs); err != nil {
+		if len(messages) > 0 {
+			if err := as.MemoryService.DeleteMessages(ctx, sessionID, agentID, extractMessageUUIDs(messages)); err != nil {
 				as.Logger.Error("Failed to delete messages", zap.String("session_id", sessionID), zap.Error(err))
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete memory"})
 				return
 			}
 		}
 
-		c.JSON(http.StatusOK, gin.H{"message": "Memory deleted"})
+		c.JSON(http.StatusOK, gin.H{"message": "Memory deleted", "deleted_count": len(messages)})
 	}
 }
 
@@ -330,23 +374,14 @@ func updateKnowledge(as *AppState) gin.HandlerFunc {
 		}
 
 		ctx := c.Request.Context()
-		opts := make([]memory.FilterOption, 0)
-		currentMemory, err := as.MemoryService.GetMemory(ctx, sessionID, agentID, -1, opts...)
+		oldMessages, err := as.MemoryService.GetMessages(ctx, sessionID, agentID, allMessages, uuid.Nil)
 		if err != nil {
 			as.Logger.Error("Failed to get current knowledge", zap.Error(err))
-			c.JSON(http.StatusNotFound, gin.H{"error": "knowledge not found"})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update knowledge"})
 			return
 		}
 
-		messageUUIDs := extractMessageUUIDs(currentMemory.Messages)
-		if len(messageUUIDs) > 0 {
-			if err := as.MemoryService.DeleteMessages(ctx, sessionID, agentID, messageUUIDs); err != nil {
-				as.Logger.Error("Failed to delete old knowledge", zap.Error(err))
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update knowledge"})
-				return
-			}
-		}
-
+		// Store the replacement first so a failed write never loses the existing knowledge.
 		mem := &memory.Memory{
 			Messages:  req.Messages,
 			AgentID:   agentID,
@@ -359,6 +394,14 @@ func updateKnowledge(as *AppState) gin.HandlerFunc {
 			as.Logger.Error("Failed to store updated knowledge", zap.Error(err))
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update knowledge"})
 			return
+		}
+
+		if len(oldMessages) > 0 {
+			if err := as.MemoryService.DeleteMessages(ctx, sessionID, agentID, extractMessageUUIDs(oldMessages)); err != nil {
+				as.Logger.Error("Failed to delete old knowledge", zap.Error(err))
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update knowledge"})
+				return
+			}
 		}
 
 		c.JSON(http.StatusOK, gin.H{
@@ -381,19 +424,15 @@ func deleteKnowledge(as *AppState) gin.HandlerFunc {
 		}
 
 		ctx := c.Request.Context()
-		opts := make([]memory.FilterOption, 0)
-		existingMemory, err := as.MemoryService.GetMemory(ctx, sessionID, agentID, -1, opts...)
+		messages, err := as.MemoryService.GetMessages(ctx, sessionID, agentID, allMessages, uuid.Nil)
 		if err != nil {
-			as.Logger.Warn("No existing knowledge found to delete", zap.Error(err))
-			c.JSON(http.StatusOK, gin.H{
-				"message": "Knowledge deleted successfully (nothing to delete)",
-			})
+			as.Logger.Error("Failed to get knowledge for deletion", zap.String("session_id", sessionID), zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete knowledge"})
 			return
 		}
 
-		if len(existingMemory.Messages) > 0 {
-			existingUUIDs := extractMessageUUIDs(existingMemory.Messages)
-			if err := as.MemoryService.DeleteMessages(ctx, sessionID, agentID, existingUUIDs); err != nil {
+		if len(messages) > 0 {
+			if err := as.MemoryService.DeleteMessages(ctx, sessionID, agentID, extractMessageUUIDs(messages)); err != nil {
 				as.Logger.Error("Failed to delete knowledge", zap.Error(err))
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete knowledge"})
 				return
@@ -402,7 +441,7 @@ func deleteKnowledge(as *AppState) gin.HandlerFunc {
 
 		c.JSON(http.StatusOK, gin.H{
 			"message":       "Knowledge deleted successfully",
-			"deleted_count": len(existingMemory.Messages),
+			"deleted_count": len(messages),
 		})
 	}
 }
