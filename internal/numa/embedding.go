@@ -151,7 +151,8 @@ func (s *OpenAIEmbeddingService) GenerateEmbeddings(ctx context.Context, texts [
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("OpenAI API error (status %d): %s", resp.StatusCode, string(body))
+		// Omit the body: it can echo the input text or part of the API key.
+		return nil, fmt.Errorf("OpenAI API error (status %d)", resp.StatusCode)
 	}
 
 	var response OpenAIEmbeddingResponse
@@ -359,7 +360,8 @@ func (s *SentenceTransformersEmbeddingService) GenerateEmbeddings(ctx context.Co
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("embedding worker error (status %d): %s", resp.StatusCode, strings.TrimSpace(string(output)))
+		// Omit the body: validation errors echo the input text.
+		return nil, fmt.Errorf("embedding worker error (status %d)", resp.StatusCode)
 	}
 
 	// Parse response

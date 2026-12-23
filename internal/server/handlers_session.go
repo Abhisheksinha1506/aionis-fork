@@ -324,7 +324,7 @@ func createKnowledge(as *AppState) gin.HandlerFunc {
 
 		if err := as.MemoryService.PutMemory(ctx, sessionID, agentID, mem, false); err != nil {
 			as.Logger.Error("Failed to create knowledge", zap.Error(err))
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create knowledge"})
 			return
 		}
 
