@@ -323,6 +323,10 @@ func (s *KnowledgeMemoryService) trySessionLock(ctx context.Context, key string)
 // PutMemory stores memory in PostgreSQL and processes it into knowledge graph.
 // Writes to the same session and agent run one at a time.
 func (s *KnowledgeMemoryService) PutMemory(ctx context.Context, sessionID, agentID string, mem *memory.Memory, skipProcessing bool) error {
+	// Check the count before paying for embeddings; the store enforces the same limits.
+	if count := len(mem.Messages); count == 0 || count > memory.MaxMessagesPerMemory {
+		return fmt.Errorf("memory must contain 1 to %d messages, got %d", memory.MaxMessagesPerMemory, count)
+	}
 	// Embed before locking, so a slow embedding provider does not hold up other writes.
 	if err := s.embedMessages(ctx, mem.Messages); err != nil {
 		return err

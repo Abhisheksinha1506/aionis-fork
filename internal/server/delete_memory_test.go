@@ -93,6 +93,7 @@ func serveSessionRequest(svc memory.MemoryService, method, path, body string) *h
 	as := &AppState{MemoryService: svc, Logger: zap.NewNop()}
 	router := gin.New()
 	router.DELETE("/sessions/v1/:sessionId/memories/", deleteMemory(as))
+	router.POST("/sessions/v1/:sessionId/knowledge/", createKnowledge(as))
 	router.PUT("/sessions/v1/:sessionId/knowledge/", updateKnowledge(as))
 	router.DELETE("/sessions/v1/:sessionId/knowledge/", deleteKnowledge(as))
 
@@ -170,4 +171,12 @@ func TestUpdateKnowledge_StoresNewMessagesBeforeDeletingOld(t *testing.T) {
 	failing.putMemErr = errors.New("write failed")
 	require.Equal(t, http.StatusInternalServerError, serveSessionRequest(failing, http.MethodPut, "knowledge", body).Code)
 	assert.Empty(t, failing.deletedUUIDs)
+}
+
+func TestCreateKnowledge_HidesInternalErrors(t *testing.T) {
+	svc, _ := newDeleteTestService(0)
+	svc.putMemErr = errors.New("provider said: secret detail")
+	w := serveSessionRequest(svc, http.MethodPost, "knowledge", `{"messages":[{"role":"user","content":"new"}]}`)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.JSONEq(t, `{"error":"failed to create knowledge"}`, w.Body.String())
 }

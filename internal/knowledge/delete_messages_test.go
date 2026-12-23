@@ -113,7 +113,7 @@ func TestWrites_StopWhenSessionLockIsUnavailable(t *testing.T) {
 
 	err = svc.DeleteMessages(context.Background(), "s1", "a1", []uuid.UUID{uuid.New()})
 	require.ErrorIs(t, err, zerrors.ErrLockAcquisitionFailed)
-	err = svc.PutMemory(context.Background(), "s1", "a1", &memory.Memory{}, false)
+	err = svc.PutMemory(context.Background(), "s1", "a1", &memory.Memory{Messages: []memory.Message{{}}}, false)
 	require.ErrorIs(t, err, zerrors.ErrLockAcquisitionFailed)
 	assert.Empty(t, svc.locksByProject, "failed attempts must return their reservation")
 }
@@ -154,6 +154,19 @@ func TestPutMemory_FailsBeforeLockingWhenEmbeddingFails(t *testing.T) {
 			svc := &KnowledgeMemoryService{embeddingService: embedder}
 			require.Error(t, svc.PutMemory(context.Background(), "s1", "a1", &memory.Memory{Messages: []memory.Message{{Content: "x"}}}, false))
 		})
+	}
+}
+
+func TestPutMemory_RejectsInvalidMessageCountBeforeEmbedding(t *testing.T) {
+	for _, count := range []int{0, memory.MaxMessagesPerMemory + 1} {
+		messages := make([]memory.Message, count)
+		for i := range messages {
+			messages[i].Content = "x"
+		}
+		embedder := &fakeEmbedder{}
+		svc := &KnowledgeMemoryService{embeddingService: embedder}
+		require.ErrorContains(t, svc.PutMemory(context.Background(), "s1", "a1", &memory.Memory{Messages: messages}, false), "messages")
+		assert.Empty(t, embedder.texts)
 	}
 }
 
