@@ -174,7 +174,7 @@ console.log(await aionis.searchMemory("session-1", "Acme contract"));
 ```
 
 > [!IMPORTANT]
-> Install both SDKs from this repository. The `@aionis/sdk` package on npm belongs to a different project. Always set the base URL to your own server.
+> Install both SDKs from this repository. The `@aionis/sdk` package on npm belongs to a different project. Both need the base URL of your own server.
 
 ### MCP
 

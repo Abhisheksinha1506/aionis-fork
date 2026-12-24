@@ -15,7 +15,6 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://api.aionis.dev"
 Repository = "https://github.com/aionis-ai/aionis"
 
 [tool.setuptools.packages.find]

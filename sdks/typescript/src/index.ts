@@ -48,7 +48,8 @@ export interface UsageSummary {
 
 export interface AionisOptions {
   apiKey?: string;
-  baseUrl?: string;
+  /** Address of your Aionis server, for example "http://localhost:8080". */
+  baseUrl: string;
   agentId?: string;
   userId?: string;
   openaiApiKey?: string;
@@ -104,8 +105,13 @@ export class Aionis {
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
 
-  constructor(options: AionisOptions = {}) {
-    this.baseUrl = (options.baseUrl ?? "https://api.aionis.dev").replace(/\/+$/, "");
+  /** Throws an Error without a baseUrl. */
+  constructor(options: AionisOptions) {
+    const baseUrl = options?.baseUrl?.trim();
+    if (!baseUrl) {
+      throw new Error('baseUrl is required, for example "http://localhost:8080"');
+    }
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.apiKey = options.apiKey?.trim();
     this.agentId = options.agentId;
     this.userId = options.userId;
