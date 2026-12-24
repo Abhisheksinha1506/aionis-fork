@@ -139,7 +139,7 @@ jobs:
             ghcr.io/${{ steps.repo.outputs.owner }}/aionis-server:${{ github.ref_name }}
             ghcr.io/${{ steps.repo.outputs.owner }}/aionis-server:latest
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=max,ignore-error=true
 
       - name: Build and push worker
         uses: docker/build-push-action@v6
@@ -151,7 +151,7 @@ jobs:
             ghcr.io/${{ steps.repo.outputs.owner }}/aionis-worker:${{ github.ref_name }}
             ghcr.io/${{ steps.repo.outputs.owner }}/aionis-worker:latest
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=max,ignore-error=true
 
       - name: Build and push mcp-gateway
         uses: docker/build-push-action@v6
@@ -163,7 +163,7 @@ jobs:
             ghcr.io/${{ steps.repo.outputs.owner }}/aionis-mcp-gateway:${{ github.ref_name }}
             ghcr.io/${{ steps.repo.outputs.owner }}/aionis-mcp-gateway:latest
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=max,ignore-error=true
 
   github-release:
     name: Create GitHub Release
