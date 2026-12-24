@@ -2,7 +2,7 @@
 """
 Live Agent Demo Runner for Aionis - Pure Architecture
 Agents make direct HTTP calls to session endpoints only.
-Uses AionisDB SDK only for prerequisite checks.
+Setup calls are in aionis_admin.py.
 """
 
 import sys
@@ -12,50 +12,39 @@ sys.path.append(os.path.dirname(__file__))
 from agents.legal.contract_parser import ContractParser
 from agents.legal.risk_assessor import RiskAssessor
 from agents.financial.portfolio_analyzer import PortfolioAnalyzer
-from aionisdb import AionisClient
-from aionisdb.exceptions import AionisError
+from config.api_config import api_config
+import aionis_admin
+import anthropic
+
+REQUIRED_AGENTS = ["contract-parser", "risk-assessor", "portfolio-analyzer", "market-data-external"]
+
 
 def check_prerequisites():
     """Check if all prerequisites are met before running the demo"""
-    try:
-        # Check if Aionis server is running using official SDK
-        client = AionisClient(cluster_api_key="aionis_cluster_default_key")
-        if not client.server_health():
-            print("❌ Aionis server is not running!")
-            print("   Please start it with: aionis setup && aionis run")
-            return False
-        
-        # Check if agents are registered using official SDK
-        required_agents = ["contract-parser", "risk-assessor", "portfolio-analyzer", "market-data-external"]
-        missing_agents = []
-        
-        for agent_id in required_agents:
-            try:
-                agent = client.get_agent(agent_id)
-                # For market-data-external, verify it's properly configured as guest
-                if agent_id == "market-data-external":
-                    if not agent.get("guest", False):
-                        print(f"⚠️ {agent_id} is not configured as guest agent!")
-                        print("   External MCP calls may not work properly")
-            except AionisError:
-                missing_agents.append(agent_id)
-        
-        if missing_agents:
-            print(f"❌ Missing agents: {', '.join(missing_agents)}")
-            print("   Please register agents first: python simple_demo.py")
-            return False
-        
-        # Check for Claude API key
-        if not os.getenv("ANTHROPIC_API_KEY"):
-            print("❌ ANTHROPIC_API_KEY environment variable not set!")
-            print("   Please set your Claude API key:")
-            print("   export ANTHROPIC_API_KEY=your_key_here")
-            return False        
-        return True
-        
-    except Exception as e:
-        print(f"❌ Prerequisites check failed: {e}")
+    if not api_config.aionis_api_key:
+        print("❌ AIONIS_API_KEY is not set!")
         return False
+    
+    try:
+        aionis_admin.check_server()
+        missing_agents = aionis_admin.missing_agents(REQUIRED_AGENTS)
+    except Exception as e:
+        print(f"❌ Aionis check failed at {api_config.aionis_base_url}: {e}")
+        return False
+    
+    if missing_agents:
+        print(f"❌ Missing agents: {', '.join(missing_agents)}")
+        print("   Please register agents first: python simple_demo.py")
+        return False
+    
+    try:
+        # Reads the model's details, which checks the credentials and the model name without generating text.
+        anthropic.Anthropic().models.retrieve(api_config.claude_model)
+    except Exception as e:
+        print(f"❌ Claude check failed for {api_config.claude_model}: {e}")
+        return False
+    
+    return True
 
 def select_demo_case():
     """Let user select which A2A demo case to run"""
@@ -71,7 +60,7 @@ def select_demo_case():
                 return int(choice)
             else:
                 print("   Please enter a number between 1-3")
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, EOFError):
             print("\n👋 Goodbye!")
             sys.exit(0)
         except Exception:
@@ -80,44 +69,21 @@ def select_demo_case():
 def run_interactive_chat(agent, demo_case_name, demo_description):
     """Run interactive chat for selected A2A demo case"""
     import uuid
-    from aionisdb import AionisClient
     
     print(f"\n🚀 Starting {demo_case_name}")
     print(f"   {demo_description}")
     
     # Create session for this demo case
     session_id = f"session_{uuid.uuid4().hex[:8]}"
-    user_id = "demo_user"
+    user_id = aionis_admin.DEMO_USER
     
     try:
         print(f"📊 Creating Aionis session: {session_id}")
-        client = AionisClient(cluster_api_key="aionis_cluster_default_key")
-        
-        # Debug: Check server health first
-        health = client.health_check()
-        print(f"   Server health: {health}")
-        
-        # Create session with detailed debugging
-        result = client.create_session(
-            session_id=session_id,
-            user_id=user_id,
-            session_type_id="default",  # Required field that was missing!
-            session_name=f"{demo_case_name} - Interactive Session"
-        )
+        aionis_admin.create_session(session_id, user_id, f"{demo_case_name} - Interactive Session")
         print(f"✅ Session created successfully")
-        
-        # Verify session was actually created by trying to retrieve it
-        try:
-            # Note: The SDK might not have a get_session method, let's try anyway
-            print(f"   Verifying session exists...")
-        except Exception as verify_e:
-            print(f"   Warning: Could not verify session creation: {verify_e}")
-            
     except Exception as e:
         print(f"❌ Failed to create session: {e}")
-        print(f"   Error type: {type(e)}")
-        print("   Continuing without session - some features may not work")
-        session_id = None
+        return
     
     print("\n" + "="*60)
     print("💬 Interactive Demo Mode")
@@ -200,7 +166,7 @@ def run_interactive_chat(agent, demo_case_name, demo_description):
                 print("   • Aionis server connectivity")
                 print("Please try again or type 'quit' to exit")
             
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, EOFError):
             print(f"\n👋 Exiting chat with {demo_case_name}")
             break
         except Exception as e:
@@ -213,11 +179,11 @@ def main():
     # Check prerequisites before starting (using SDK for cluster checks only)
     if not check_prerequisites():
         print(f"\n🔧 Setup Instructions:")
-        print(f"   1. Set up Aionis: aionis setup")
-        print(f"   2. Start server: aionis run --detached")
+        print(f"   Follow the Quick Start in README.md:")
+        print(f"   1. Start the Aionis server")
+        print(f"   2. Set AIONIS_API_KEY to a project API key")
         print(f"   3. Register agents: python simple_demo.py")
-        print(f"   4. Set Claude API key: export ANTHROPIC_API_KEY=your_key")
-        print(f"   5. Run demo: python run_demo.py")
+        print(f"   4. Set up Claude access")
         return 1
     
     # Initialize agents for A2A demos (they will make direct HTTP calls)
@@ -249,13 +215,13 @@ def main():
             
             if choice == 3:
                 print("\n👋 Thanks for trying the Aionis A2A demo!")
-                print("   Learn more at: https://github.com/aionisdb/aionis")
+                print("   Learn more at: https://github.com/aionis-ai/aionis")
                 break
                 
             agent, demo_case_name, demo_description = demo_cases[choice]
             run_interactive_chat(agent, demo_case_name, demo_description)
             
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, EOFError):
             print("\n👋 Thanks for trying the Aionis A2A demo!")
             break
         except Exception as e:
@@ -265,4 +231,4 @@ def main():
     return 0
 
 if __name__ == "__main__":
-    sys.exit(main()) 
+    sys.exit(main())

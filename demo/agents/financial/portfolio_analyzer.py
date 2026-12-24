@@ -340,6 +340,7 @@ This demonstrates TRUE A2A External collaboration with proper security!"""
         import subprocess
         import json
         import os
+        import sys
         
         try:
             # Path to the real external agent
@@ -349,7 +350,7 @@ This demonstrates TRUE A2A External collaboration with proper security!"""
             
             # Prepare arguments for external agent
             args = [
-                'python', external_agent_path,
+                sys.executable, external_agent_path,
                 session_id,
                 user_id, 
                 json.dumps(mcp_request)
@@ -487,4 +488,4 @@ This demonstrates TRUE A2A External collaboration with proper security!"""
             if external_calls:
                 summary_parts.append(f"External agent interactions: {len(external_calls)}")
         
-        return "\n".join(summary_parts) if summary_parts else "No context available from session" 
+        return "\n".join(summary_parts) if summary_parts else "No context available from session"

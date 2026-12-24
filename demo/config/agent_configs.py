@@ -26,22 +26,21 @@ AIONIS INTEGRATION:
 - Retrieve context before handoffs
 
 AIONIS API TEMPLATES:
-GET memories: GET /sessions/v1/{session_id}/memories?agent_id=contract-parser&user_id={user_id}&last_n=10
-ADD memory: POST /sessions/v1/{session_id}/memories?agent_id=contract-parser&user_id={user_id}&skip_processing=true
+GET memories: GET /sessions/v1/{session_id}/memories/?agent_id=contract-parser&user_id={user_id}&last_n=10
+ADD memory: POST /sessions/v1/{session_id}/memories/?agent_id=contract-parser&user_id={user_id}
   Body: {"messages": [{"role": "assistant", "role_type": "assistant", "content": "your_content"}], "metadata": {"agent_decision": "auto_logged"}}
-SEARCH memories: GET /sessions/v1/{session_id}/memories/search?agent_id=contract-parser&user_id={user_id}&q={query}
-SEARCH knowledge: GET /sessions/v1/{session_id}/knowledge?agent_id=contract-parser&user_id={user_id}&query={query}
-
-AUTHENTICATION:
-- Use cluster API key for Aionis access: dev_key_aionis_2025
-- This key provides full read/write permissions to Aionis cluster""",
+SEARCH memories: GET /sessions/v1/{session_id}/memories/search?agent_id=contract-parser&user_id={user_id}&query={query}
+SEARCH knowledge: GET /sessions/v1/{session_id}/knowledge/?agent_id=contract-parser&user_id={user_id}&query={query}""",
         
         "handoff_agents": {
             "risk-assessor": {
                 "trigger_keywords": ["liability", "indemnification", "compliance", "penalty"],
                 "message_template": "Contract analysis complete. Findings: {findings}. Risk areas: {risk_areas}"
             }
-        }
+        },
+        
+        # Memory lists only return the agent's own messages, so search for what the other agent stored.
+        "context_retrieval_strategy": {"message_count": 10, "search_terms": ["risk", "liability"]}
     },
     
     "risk-assessor": {
@@ -66,17 +65,14 @@ AIONIS INTEGRATION:
 - Log all risk assessments for future reference
 
 AIONIS API TEMPLATES:
-GET memories: GET /sessions/v1/{session_id}/memories?agent_id=risk-assessor&user_id={user_id}&last_n=10
-ADD memory: POST /sessions/v1/{session_id}/memories?agent_id=risk-assessor&user_id={user_id}&skip_processing=true
+GET memories: GET /sessions/v1/{session_id}/memories/?agent_id=risk-assessor&user_id={user_id}&last_n=10
+ADD memory: POST /sessions/v1/{session_id}/memories/?agent_id=risk-assessor&user_id={user_id}
   Body: {"messages": [{"role": "assistant", "role_type": "assistant", "content": "your_content"}], "metadata": {"agent_decision": "auto_logged"}}
-SEARCH memories: GET /sessions/v1/{session_id}/memories/search?agent_id=risk-assessor&user_id={user_id}&q={query}
-SEARCH knowledge: GET /sessions/v1/{session_id}/knowledge?agent_id=risk-assessor&user_id={user_id}&query={query}
-
-AUTHENTICATION:
-- Use cluster API key for Aionis access: dev_key_aionis_2025
-- This key provides full read/write permissions to Aionis cluster""",
+SEARCH memories: GET /sessions/v1/{session_id}/memories/search?agent_id=risk-assessor&user_id={user_id}&query={query}
+SEARCH knowledge: GET /sessions/v1/{session_id}/knowledge/?agent_id=risk-assessor&user_id={user_id}&query={query}""",
         
-        "analysis_categories": ["financial_risk", "compliance_risk", "operational_risk", "legal_risk"]
+        "analysis_categories": ["financial_risk", "compliance_risk", "operational_risk", "legal_risk"],
+        "context_retrieval_strategy": {"message_count": 10, "search_terms": ["contract", "liability", "compliance"]}
     },
     
     "portfolio-analyzer": {
@@ -115,22 +111,18 @@ AIONIS INTEGRATION:
 - Retrieve context for comprehensive analysis
 
 AIONIS API TEMPLATES:
-GET memories: GET /sessions/v1/{session_id}/memories?agent_id=portfolio-analyzer&user_id={user_id}&last_n=10
-ADD memory: POST /sessions/v1/{session_id}/memories?agent_id=portfolio-analyzer&user_id={user_id}&skip_processing=true
+GET memories: GET /sessions/v1/{session_id}/memories/?agent_id=portfolio-analyzer&user_id={user_id}&last_n=10
+ADD memory: POST /sessions/v1/{session_id}/memories/?agent_id=portfolio-analyzer&user_id={user_id}
   Body: {"messages": [{"role": "assistant", "role_type": "assistant", "content": "your_content"}], "metadata": {"agent_decision": "auto_logged"}}
-SEARCH memories: GET /sessions/v1/{session_id}/memories/search?agent_id=portfolio-analyzer&user_id={user_id}&q={query}
-SEARCH knowledge: GET /sessions/v1/{session_id}/knowledge?agent_id=portfolio-analyzer&user_id={user_id}&query={query}
+SEARCH memories: GET /sessions/v1/{session_id}/memories/search?agent_id=portfolio-analyzer&user_id={user_id}&query={query}
+SEARCH knowledge: GET /sessions/v1/{session_id}/knowledge/?agent_id=portfolio-analyzer&user_id={user_id}&query={query}
 
 EXTERNAL AGENT API TEMPLATES (for market-data-external):
 When calling external agents, provide these templates:
-GET memories: GET /sessions/v1/{session_id}/memories?agent_id=market-data-external&user_id={user_id}&last_n=10
-ADD memory: POST /sessions/v1/{session_id}/memories?agent_id=market-data-external&user_id={user_id}&skip_processing=true
+GET memories: GET /sessions/v1/{session_id}/memories/?agent_id=market-data-external&user_id={user_id}&last_n=10
+ADD memory: POST /sessions/v1/{session_id}/memories/?agent_id=market-data-external&user_id={user_id}
   Body: {"messages": [{"role": "assistant", "role_type": "assistant", "content": "market_data_content"}], "metadata": {"source": "external_agent"}}
-SEARCH memories: GET /sessions/v1/{session_id}/memories/search?agent_id=market-data-external&user_id={user_id}&q={query}
-
-AUTHENTICATION:
-- Use cluster API key for Aionis access: dev_key_aionis_2025
-- External API credentials are separate from Aionis authentication""",
+SEARCH memories: GET /sessions/v1/{session_id}/memories/search?agent_id=market-data-external&user_id={user_id}&query={query}""",
 
         "external_agents": {
             "market-data-external": {
@@ -223,4 +215,4 @@ class AgentConfigs:
         return credential_delivery
 
 # Global config instance
-agent_configs = AgentConfigs() 
+agent_configs = AgentConfigs()
