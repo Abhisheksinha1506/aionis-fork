@@ -45,7 +45,10 @@ Edit `.env.prod` with your generated secrets, webhook secrets (`AIONIS_STRIPE_WE
    psql "$DATABASE_URL" -c "CREATE EXTENSION IF NOT EXISTS vector;"
    psql "$DATABASE_URL" -f database_setup.sql
    ```
-2. Start the production stack using pre-built GHCR images (or pass `--build` to build locally from `Dockerfile`):
+2. Set `AIONIS_DB_SSLMODE` in `.env.prod`. It defaults to `disable`, which managed databases usually refuse.
+   - `verify-full` encrypts the connection and checks the server's identity. Use it when the provider's certificate comes from a public authority, as with Neon.
+   - `require` encrypts the connection but does not check the server's identity. Use it when the provider signs with its own private authority.
+3. Start the production stack using pre-built GHCR images (or pass `--build` to build locally from `Dockerfile`):
    ```bash
    # Pull pre-built immutable images from ghcr.io
    docker compose -f docker-compose.prod.yml --env-file .env.prod pull
