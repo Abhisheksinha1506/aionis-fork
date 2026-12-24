@@ -380,6 +380,10 @@ AIONIS_ALLOW_DEFAULT_AUTH=true go run ./cmd/aionis-server
 - [Contributing](CONTRIBUTING.md): setup and the checks a pull request must pass.
 - [Security policy](SECURITY.md): report a vulnerability privately.
 
+## Credits
+
+Aionis is a modified version of [Eion](https://github.com/eiondb/eion) by eiondb, which is licensed under AGPL-3.0. This project has changed the original code since December 2026. The [commit history](https://github.com/Abhisheksinha1506/aionis-fork/commits/main) lists the changes made here.
+
 ## License
 
 Aionis is licensed under the [GNU Affero General Public License](LICENSE), version 3 or later (`AGPL-3.0-or-later`).
