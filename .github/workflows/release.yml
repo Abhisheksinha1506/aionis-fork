@@ -15,6 +15,9 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      # A step condition cannot read secrets, only env.
+      PYPI_TOKEN_SET: ${{ secrets.PYPI_API_TOKEN != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -49,7 +52,7 @@ jobs:
           path: sdks/python/dist/*
 
       - name: Publish to PyPI (Trusted Publishing or API Token)
-        if: vars.ENABLE_PYPI_PUBLISH == 'true' || secrets.PYPI_API_TOKEN != ''
+        if: vars.ENABLE_PYPI_PUBLISH == 'true' || env.PYPI_TOKEN_SET == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: sdks/python/dist/
@@ -61,6 +64,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      NPM_TOKEN_SET: ${{ secrets.NPM_TOKEN != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -94,7 +99,7 @@ jobs:
           path: sdks/typescript/*.tgz
 
       - name: Publish to npm
-        if: secrets.NPM_TOKEN != ''
+        if: env.NPM_TOKEN_SET == 'true'
         working-directory: sdks/typescript
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

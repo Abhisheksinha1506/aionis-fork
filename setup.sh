@@ -25,7 +25,7 @@ fi
 
 # Check Go
 if ! command -v go &> /dev/null; then
-    echo "Go 1.21+ is required but not installed. Please install Go first."
+    echo "Go 1.26+ is required but not installed. Please install Go first."
     exit 1
 fi
 

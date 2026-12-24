@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- Target 1: Aionis Go API Server ---
-FROM golang:1.24-alpine AS go-builder
+FROM golang:1.26-alpine AS go-builder
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

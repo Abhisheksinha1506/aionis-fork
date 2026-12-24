@@ -1,7 +1,7 @@
 # Core dependencies for Aionis knowledge extraction service (pinned for reproducible builds)
-pydantic==2.10.6
-requests==2.32.3
-python-dotenv==1.0.1
+pydantic==2.11.10
+requests==2.33.0
+python-dotenv==1.2.2
 
 # Graph database and processing
 networkx==3.4.2
@@ -11,12 +11,10 @@ neo4j==5.28.1
 # Template processing for Numa
 jinja2==3.1.6
 
-# JSON and data handling
-orjson==3.10.15
-
 # HTTP client & Worker server
 httpx==0.28.1
-fastapi==0.115.12
+fastapi==0.168.4
+starlette==1.11.2
 uvicorn[standard]==0.34.0
 
 # Date/time handling
@@ -33,6 +31,6 @@ psycopg2-binary==2.9.10
 aiofiles==24.1.0
 
 # Real embedding models
-sentence-transformers==3.4.1
-torch==2.6.0
-transformers==4.49.0
+sentence-transformers==5.6.0
+torch==2.13.0
+transformers==5.25.0
