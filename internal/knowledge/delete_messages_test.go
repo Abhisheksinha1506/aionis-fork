@@ -115,6 +115,13 @@ func TestWrites_StopWhenSessionLockIsUnavailable(t *testing.T) {
 	require.ErrorIs(t, err, zerrors.ErrLockAcquisitionFailed)
 	err = svc.PutMemory(context.Background(), "s1", "a1", &memory.Memory{Messages: []memory.Message{{}}}, false)
 	require.ErrorIs(t, err, zerrors.ErrLockAcquisitionFailed)
+	err = svc.ReplaceMemory(context.Background(), "s1", "a1", &memory.Memory{Messages: []memory.Message{{}}})
+	require.ErrorIs(t, err, zerrors.ErrLockAcquisitionFailed)
+	err = svc.DeleteSessionData(context.Background(), "s1", func(context.Context) error {
+		t.Error("finish must not run without the lock")
+		return nil
+	})
+	require.ErrorIs(t, err, zerrors.ErrLockAcquisitionFailed)
 	assert.Empty(t, svc.locksByProject, "failed attempts must return their reservation")
 }
 
@@ -126,9 +133,12 @@ type fakeEmbedder struct {
 	err        error
 }
 
-func (f *fakeEmbedder) GenerateEmbeddings(ctx context.Context, texts []string) ([][]float32, error) {
+func (f *fakeEmbedder) Embed(ctx context.Context, texts []string) (*numa.EmbeddingBatch, error) {
 	f.texts = append(f.texts, texts...)
-	return f.embeddings, f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &numa.EmbeddingBatch{Vectors: f.embeddings, Model: "fake"}, nil
 }
 
 func TestEmbedMessages_BatchesOnlyMissingEmbeddings(t *testing.T) {

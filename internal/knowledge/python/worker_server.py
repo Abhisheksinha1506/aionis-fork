@@ -60,6 +60,7 @@ class EmbedRequest(BaseModel):
 
 class EmbedResponse(BaseModel):
     embeddings: List[List[float]]
+    model: str
 
 
 class AddEpisodeRequest(BaseModel):
@@ -77,6 +78,10 @@ class DeleteMessagesRequest(BaseModel):
     agent_id: str = Field(..., min_length=1)
     message_uuids: List[str] = Field(..., min_length=1)
     source_description: str = Field(..., min_length=1)
+
+
+class DeleteGroupRequest(BaseModel):
+    group_id: str = Field(..., min_length=1)
 
 
 class SearchKnowledgeRequest(BaseModel):
@@ -179,7 +184,7 @@ async def embed(req: EmbedRequest) -> EmbedResponse:
     if state.embedding_service is None:
         raise HTTPException(status_code=503, detail="Embedding service not initialized")
     embeddings = state.embedding_service.generate_embeddings(req.texts)
-    return EmbedResponse(embeddings=embeddings)
+    return EmbedResponse(embeddings=embeddings, model=state.embedding_service.active_model)
 
 
 @app.post("/knowledge/add-episode")
@@ -207,6 +212,14 @@ async def delete_messages(req: DeleteMessagesRequest) -> Dict[str, Any]:
         message_uuids=req.message_uuids,
         source_description=req.source_description,
     )
+
+
+@app.post("/knowledge/delete-group")
+async def delete_group(req: DeleteGroupRequest) -> Dict[str, Any]:
+    if not state.neo4j_ready or state.knowledge_service is None:
+        raise HTTPException(status_code=503, detail="Knowledge service not initialized")
+    await state.knowledge_service.delete_group(req.group_id)
+    return {"deleted": True}
 
 
 @app.post("/knowledge/search")

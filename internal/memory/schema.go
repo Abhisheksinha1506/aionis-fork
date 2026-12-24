@@ -44,6 +44,8 @@ type MessageSchema struct {
 	TokenCount int            `bun:"token_count,notnull,default:0" json:"token_count"`
 	Metadata   map[string]any `bun:"metadata,type:jsonb" json:"metadata,omitempty"`
 	Embedding  []float32      `bun:"embedding,type:vector(384),nullzero" json:"embedding,omitempty"`
+	// Model that produced Embedding; NULL when unknown
+	EmbeddingModel string `bun:"embedding_model,nullzero" json:"-"`
 }
 
 // FactSchema represents the facts table
@@ -147,17 +149,18 @@ func SessionSchemaToSession(schema SessionSchema) *Session {
 
 func MessageSchemaToMessage(schema MessageSchema) *Message {
 	return &Message{
-		UUID:       schema.UUID,
-		CreatedAt:  schema.CreatedAt,
-		UpdatedAt:  schema.UpdatedAt,
-		AgentID:    schema.AgentID,
-		SessionID:  schema.SessionID,
-		Role:       schema.Role,
-		RoleType:   RoleType(schema.RoleType),
-		Content:    schema.Content,
-		Metadata:   schema.Metadata,
-		TokenCount: schema.TokenCount,
-		Embedding:  schema.Embedding,
+		UUID:           schema.UUID,
+		CreatedAt:      schema.CreatedAt,
+		UpdatedAt:      schema.UpdatedAt,
+		AgentID:        schema.AgentID,
+		SessionID:      schema.SessionID,
+		Role:           schema.Role,
+		RoleType:       RoleType(schema.RoleType),
+		Content:        schema.Content,
+		Metadata:       schema.Metadata,
+		TokenCount:     schema.TokenCount,
+		Embedding:      schema.Embedding,
+		EmbeddingModel: schema.EmbeddingModel,
 	}
 }
 
@@ -192,15 +195,16 @@ func SessionToSessionSchema(session *Session) SessionSchema {
 
 func MessageToMessageSchema(message *Message) MessageSchema {
 	return MessageSchema{
-		UUID:       message.UUID,
-		SessionID:  message.SessionID,
-		AgentID:    message.AgentID,
-		Role:       message.Role,
-		RoleType:   string(message.RoleType),
-		Content:    message.Content,
-		TokenCount: message.TokenCount,
-		Metadata:   message.Metadata,
-		Embedding:  message.Embedding,
+		UUID:           message.UUID,
+		SessionID:      message.SessionID,
+		AgentID:        message.AgentID,
+		Role:           message.Role,
+		RoleType:       string(message.RoleType),
+		Content:        message.Content,
+		TokenCount:     message.TokenCount,
+		Metadata:       message.Metadata,
+		Embedding:      message.Embedding,
+		EmbeddingModel: message.EmbeddingModel,
 		BaseSchema: BaseSchema{
 			CreatedAt: message.CreatedAt,
 			UpdatedAt: message.UpdatedAt,

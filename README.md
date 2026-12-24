@@ -150,6 +150,8 @@ curl -X POST http://localhost:8080/control/v1/api-keys \
 
 * **Cluster Management (`/cluster/v1/*`):** `users`, `agents`, `agent-groups`, `session-types`, `sessions`, and `monitoring`.
 * **Session Memory (`/sessions/v1/:sessionId/memories/*`):** `GET /`, `POST /`, `GET /search`, `DELETE /` (requires `?agent_id=...&user_id=...`).
+  * One write holds 1 to 30 messages of at most 50,000 bytes each.
+  * `GET /search` takes `q` (or `query`, 1,000 bytes at most), `limit` (100 at most) and `min_score` (0 to 1). It searches every agent's messages in the session. A message matches if it contains all the words, or if its meaning is close enough to the query. `min_score` below 0.3 is treated as 0.3. `facts` holds matching knowledge graph entries.
   * `DELETE /` without a body deletes all of the agent's messages in the session. Send `{"message_uuids":["..."]}` to delete only those messages. Both forms also remove the derived knowledge graph data and return `deleted_count`.
 * **Session Knowledge (`/sessions/v1/:sessionId/knowledge/*`):** `GET /`, `POST /`, `PUT /`, `DELETE /`.
 

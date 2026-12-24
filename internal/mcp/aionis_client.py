@@ -129,7 +129,7 @@ class AionisSessionClient:
     async def search_memory(self, session_id: str, agent_id: str, user_id: str, query: str, limit: int = 20, min_score: float = 0.0) -> Dict[str, Any]:
         """Search memories in session"""
         self._validate_session_ids(session_id, agent_id, user_id)
-        endpoint = f"/sessions/v1/{session_id}/memories/search/"
+        endpoint = f"/sessions/v1/{session_id}/memories/search"
         params = self._build_params(agent_id, user_id, q=query, limit=limit, min_score=min_score)
         return await self._make_request("GET", endpoint, params)
     

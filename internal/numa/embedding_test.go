@@ -3,6 +3,7 @@ package numa
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -124,4 +125,18 @@ func TestEmbeddingServices_OmitProviderResponseFromErrors(t *testing.T) {
 		require.ErrorContains(t, err, "status 401")
 		assert.NotContains(t, err.Error(), "echoed private text")
 	}
+}
+
+func TestEmbed_NamesTheModelThatProducedTheVectors(t *testing.T) {
+	vector, err := json.Marshal(make([]float32, 384))
+	require.NoError(t, err)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"embeddings":[%s],"model":"mock"}`, vector)
+	}))
+	defer srv.Close()
+
+	batch, err := NewSentenceTransformersEmbeddingService(srv.URL, "").Embed(context.Background(), []string{"hello"})
+	require.NoError(t, err)
+	assert.Equal(t, "mock", batch.Model)
+	assert.Len(t, batch.Vectors, 1)
 }
