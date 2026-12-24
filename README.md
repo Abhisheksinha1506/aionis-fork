@@ -14,7 +14,7 @@ One agent stores what it learns. Every agent in the session can find it.</p>
   <a href="https://github.com/Abhisheksinha1506/aionis-fork/actions/workflows/ci.yml"><img src="https://github.com/Abhisheksinha1506/aionis-fork/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go 1.26">
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11 or later">
-  <a href="https://www.gnu.org/licenses/agpl-3.0"><img src="https://img.shields.io/badge/License-AGPL_v3-blue.svg" alt="License: AGPL v3"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL_v3-blue.svg" alt="License: AGPL v3"></a>
 </p>
 
 <p align="center">
@@ -382,4 +382,4 @@ AIONIS_ALLOW_DEFAULT_AUTH=true go run ./cmd/aionis-server
 
 ## License
 
-AGPL-3.0-or-later.
+Aionis is licensed under the [GNU Affero General Public License](LICENSE), version 3 or later (`AGPL-3.0-or-later`).
