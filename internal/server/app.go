@@ -172,12 +172,15 @@ func SetupRouter(as *AppState) *gin.Engine {
 	router := gin.New()
 
 	var allowOrigins []string
+	var maxRequestSize int64
 	if as.Config != nil {
 		allowOrigins = as.Config.Common.Http.CORSAllowOrigins
+		maxRequestSize = as.Config.Common.Http.MaxRequestSize
 	}
 	router.Use(cors.New(NewCORSConfig(allowOrigins)))
 	router.Use(gin.Logger())
 	router.Use(gin.Recovery())
+	router.Use(RequestSizeMiddleware(maxRequestSize))
 
 	router.GET("/health", func(c *gin.Context) {
 		ctx := c.Request.Context()

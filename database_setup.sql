@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 -- Agent groups table (project-scoped)
 CREATE TABLE IF NOT EXISTS agent_groups (
-    id VARCHAR(255) PRIMARY KEY,
+    id VARCHAR(255) NOT NULL,
     project_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001',
     name VARCHAR(255) NOT NULL,
     agent_ids JSONB DEFAULT '[]'::jsonb,
@@ -103,12 +103,13 @@ CREATE TABLE IF NOT EXISTS agent_groups (
     -- Constraints
     CONSTRAINT agent_group_id_not_empty CHECK (id != ''),
     CONSTRAINT agent_group_name_not_empty CHECK (name != ''),
-    CONSTRAINT agent_group_ids_is_array CHECK (jsonb_typeof(agent_ids) = 'array')
+    CONSTRAINT agent_group_ids_is_array CHECK (jsonb_typeof(agent_ids) = 'array'),
+    PRIMARY KEY (project_id, id)
 );
 
 -- Agents table (project-scoped)
 CREATE TABLE IF NOT EXISTS agents (
-    id VARCHAR(255) PRIMARY KEY,
+    id VARCHAR(255) NOT NULL,
     project_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001',
     name VARCHAR(255) NOT NULL,
     permission VARCHAR(10) NOT NULL DEFAULT 'r' CHECK (permission ~ '^[crud]+$'),
@@ -121,12 +122,13 @@ CREATE TABLE IF NOT EXISTS agents (
     CONSTRAINT agent_id_not_empty CHECK (id != ''),
     CONSTRAINT agent_name_not_empty CHECK (name != ''),
     CONSTRAINT agent_permission_valid CHECK (permission ~ '^[crud]+$'),
-    CONSTRAINT agent_status_valid CHECK (status IN ('active', 'inactive', 'suspended'))
+    CONSTRAINT agent_status_valid CHECK (status IN ('active', 'inactive', 'suspended')),
+    PRIMARY KEY (project_id, id)
 );
 
 -- Session types table (project-scoped)
 CREATE TABLE IF NOT EXISTS session_types (
-    id VARCHAR(255) PRIMARY KEY,
+    id VARCHAR(255) NOT NULL,
     project_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001',
     name VARCHAR(255) NOT NULL,
     agent_group_ids JSONB DEFAULT '[]'::jsonb,
@@ -137,7 +139,8 @@ CREATE TABLE IF NOT EXISTS session_types (
     
     CONSTRAINT session_type_id_not_empty CHECK (id != ''),
     CONSTRAINT session_type_name_not_empty CHECK (name != ''),
-    CONSTRAINT session_type_agent_group_ids_is_array CHECK (jsonb_typeof(agent_group_ids) = 'array')
+    CONSTRAINT session_type_agent_group_ids_is_array CHECK (jsonb_typeof(agent_group_ids) = 'array'),
+    PRIMARY KEY (project_id, id)
 );
 
 -- Sessions table (project-scoped)
@@ -158,7 +161,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     UNIQUE (project_id, session_id),
     
     -- Foreign key constraints
-    FOREIGN KEY (session_type_id) REFERENCES session_types(id) ON DELETE CASCADE
+    FOREIGN KEY (project_id, session_type_id) REFERENCES session_types(project_id, id) ON DELETE CASCADE
 );
 
 -- Interaction logs table for monitoring (project-scoped)
@@ -278,6 +281,44 @@ ALTER TABLE sessions DROP CONSTRAINT IF EXISTS sessions_session_id_key;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_project_user_unique ON users(project_id, user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_project_session_unique ON sessions(project_id, session_id);
 
+-- Make agent, agent group and session type IDs unique per project instead of across all projects.
+-- Runs as one statement, so a failure leaves the old keys in place.
+DO $$
+DECLARE
+    tbl TEXT;
+    old_key TEXT;
+BEGIN
+    FOR old_key IN
+        SELECT conname FROM pg_constraint
+        WHERE contype = 'f' AND conrelid = 'sessions'::regclass
+          AND confrelid = 'session_types'::regclass AND array_length(conkey, 1) = 1
+    LOOP
+        EXECUTE format('ALTER TABLE sessions DROP CONSTRAINT %I', old_key);
+    END LOOP;
+
+    FOREACH tbl IN ARRAY ARRAY['agents', 'agent_groups', 'session_types'] LOOP
+        SELECT conname INTO old_key FROM pg_constraint
+        WHERE contype = 'p' AND conrelid = tbl::regclass AND array_length(conkey, 1) = 1;
+        IF FOUND THEN
+            EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I, ADD PRIMARY KEY (project_id, id)', tbl, old_key);
+        END IF;
+    END LOOP;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE contype = 'f' AND conrelid = 'sessions'::regclass AND confrelid = 'session_types'::regclass
+    ) THEN
+        -- Sessions could reference another project's type. Give the project its own type, restricted to its
+        -- own default agent group, without copying the other project's name or settings.
+        INSERT INTO session_types (id, project_id, name, agent_group_ids)
+        SELECT DISTINCT session_type_id, project_id, session_type_id, '["default"]'::jsonb FROM sessions
+        ON CONFLICT DO NOTHING;
+
+        ALTER TABLE sessions ADD FOREIGN KEY (project_id, session_type_id)
+            REFERENCES session_types(project_id, id) ON DELETE CASCADE;
+    END IF;
+END $$;
+
 -- ===============================================
 -- INDEXES FOR PERFORMANCE
 -- ===============================================
@@ -340,39 +381,48 @@ END;
 $$ language 'plpgsql';
 
 -- Orchestrator triggers
+DROP TRIGGER IF EXISTS update_users_updated_at ON users;
 CREATE TRIGGER update_users_updated_at 
     BEFORE UPDATE ON users 
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS update_sessions_updated_at ON sessions;
 CREATE TRIGGER update_sessions_updated_at 
     BEFORE UPDATE ON sessions 
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS update_agent_groups_updated_at ON agent_groups;
 CREATE TRIGGER update_agent_groups_updated_at 
     BEFORE UPDATE ON agent_groups 
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS update_agents_updated_at ON agents;
 CREATE TRIGGER update_agents_updated_at 
     BEFORE UPDATE ON agents 
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS update_session_types_updated_at ON session_types;
 CREATE TRIGGER update_session_types_updated_at 
     BEFORE UPDATE ON session_types 
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 -- Memory service triggers
+DROP TRIGGER IF EXISTS update_messages_updated_at ON messages;
 CREATE TRIGGER update_messages_updated_at 
     BEFORE UPDATE ON messages 
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS update_facts_updated_at ON facts;
 CREATE TRIGGER update_facts_updated_at 
     BEFORE UPDATE ON facts 
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS update_message_embeddings_updated_at ON message_embeddings;
 CREATE TRIGGER update_message_embeddings_updated_at 
     BEFORE UPDATE ON message_embeddings 
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS update_fact_embeddings_updated_at ON fact_embeddings;
 CREATE TRIGGER update_fact_embeddings_updated_at 
     BEFORE UPDATE ON fact_embeddings 
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -381,15 +431,14 @@ CREATE TRIGGER update_fact_embeddings_updated_at
 -- DEFAULT DATA (as specified in SDK.md)
 -- ===============================================
 
--- Insert default agent group
-INSERT INTO agent_groups (id, name, agent_ids, description) 
-VALUES ('default', 'Default Agent Group', '[]'::jsonb, 'Default agent group for system initialization')
-ON CONFLICT (id) DO NOTHING;
+-- Give every project a default agent group and a session type that uses it
+INSERT INTO agent_groups (id, project_id, name, agent_ids, description)
+SELECT 'default', id, 'Default Agent Group', '[]'::jsonb, 'Default agent group for system initialization' FROM projects
+ON CONFLICT DO NOTHING;
 
--- Insert default session type with agent group 'default'
-INSERT INTO session_types (id, name, agent_group_ids, description, encryption) 
-VALUES ('default', 'Default Session Type', '["default"]'::jsonb, 'Default session type for system initialization', 'SHA256')
-ON CONFLICT (id) DO NOTHING;
+INSERT INTO session_types (id, project_id, name, agent_group_ids, description, encryption)
+SELECT 'default', id, 'Default Session Type', '["default"]'::jsonb, 'Default session type for system initialization', 'SHA256' FROM projects
+ON CONFLICT DO NOTHING;
 
 -- ===============================================
 -- COMPLETION MESSAGE

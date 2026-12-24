@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/subtle"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -48,16 +49,17 @@ func signupHandler(as *AppState) gin.HandlerFunc {
 			return
 		}
 
-		planTier := req.PlanTier
-		if planTier == "" {
-			planTier = controlplane.PlanFree
+		// Paid plans are only granted by verified billing webhooks.
+		if plan := strings.ToLower(strings.TrimSpace(req.PlanTier)); plan != "" && plan != controlplane.PlanFree {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "New organizations start on the free plan; upgrade through billing"})
+			return
 		}
 
 		res, err := as.ControlPlane.CreateOrganizationWithDefaultProject(
 			c.Request.Context(),
 			req.Name,
 			req.OwnerEmail,
-			planTier,
+			controlplane.PlanFree,
 		)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -130,6 +132,11 @@ func createAPIKeyHandler(as *AppState) gin.HandlerFunc {
 
 		var req createAPIKeyRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		if err := controlplane.ValidateScopes(req.Scopes); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}

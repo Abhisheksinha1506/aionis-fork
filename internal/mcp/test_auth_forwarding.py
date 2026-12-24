@@ -1,8 +1,9 @@
 import asyncio
+import os
 import sys
 import types
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 try:
     import httpx  # noqa: F401
@@ -55,6 +56,21 @@ class TestMCPAuthForwarding(unittest.TestCase):
             )
 
         asyncio.run(run())
+
+    @unittest.skipIf(getattr(sys.modules["mcp"], "Tool", None) is MagicMock, "mcp is not installed")
+    def test_only_stdio_uses_configured_api_key(self):
+        from internal.mcp.server import AionisMCPServer
+
+        async def auth_header(transport):
+            server = AionisMCPServer()
+            await server.setup(transport)
+            await server.cleanup()
+            return server.aionis_client.default_auth_header
+
+        with patch.dict(os.environ, {"AIONIS_API_KEY": "aionis_live_own"}):
+            self.assertEqual(asyncio.run(auth_header("stdio")), "Bearer aionis_live_own")
+            for transport in ("sse", "streamable-http"):
+                self.assertEqual(asyncio.run(auth_header(transport)), "")
 
 
 if __name__ == "__main__":

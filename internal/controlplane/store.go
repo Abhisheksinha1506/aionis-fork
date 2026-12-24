@@ -93,7 +93,7 @@ func (s *PostgresStore) CreateOrganizationWithDefaultProject(ctx context.Context
 		KeyPrefix: keyPrefix,
 		KeyHash:   keyHash,
 		Name:      "Default API Key",
-		Scopes:    []string{"session:rw", "cluster:admin"},
+		Scopes:    []string{ScopeSessionRW, ScopeClusterAdmin},
 		CreatedAt: now,
 	}
 
@@ -107,7 +107,7 @@ func (s *PostgresStore) CreateOrganizationWithDefaultProject(ctx context.Context
 		if _, err := tx.NewInsert().Model(apiKey).Exec(ctx); err != nil {
 			return fmt.Errorf("failed to create project API key: %w", err)
 		}
-		return nil
+		return createDefaultSessionType(ctx, tx, proj.ID)
 	})
 	if err != nil {
 		return nil, err
@@ -121,6 +121,24 @@ func (s *PostgresStore) CreateOrganizationWithDefaultProject(ctx context.Context
 			RawKey: rawKey,
 		},
 	}, nil
+}
+
+// createDefaultSessionType gives a new project the same "default" agent group and session type that
+// database_setup.sql creates for the default project.
+func createDefaultSessionType(ctx context.Context, tx bun.Tx, projectID uuid.UUID) error {
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO agent_groups (id, project_id, name, agent_ids, description)
+		VALUES ('default', ?, 'Default Agent Group', '[]'::jsonb, 'Default agent group for system initialization')
+	`, projectID); err != nil {
+		return fmt.Errorf("failed to create default agent group: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO session_types (id, project_id, name, agent_group_ids, description)
+		VALUES ('default', ?, 'Default Session Type', '["default"]'::jsonb, 'Default session type for system initialization')
+	`, projectID); err != nil {
+		return fmt.Errorf("failed to create default session type: %w", err)
+	}
+	return nil
 }
 
 // ResolveAPIKey hashes rawKey with SHA-256, verifies it is active, updates last_used_at asynchronously, and returns tenant context.
@@ -186,7 +204,10 @@ func (s *PostgresStore) CreateProjectAPIKey(ctx context.Context, projectID, name
 		name = "API Key"
 	}
 	if len(scopes) == 0 {
-		scopes = []string{"session:rw"}
+		scopes = []string{ScopeSessionRW}
+	}
+	if err := ValidateScopes(scopes); err != nil {
+		return nil, err
 	}
 
 	rawKey, keyPrefix, keyHash, err := GenerateAPIKey()
