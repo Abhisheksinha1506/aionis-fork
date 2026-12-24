@@ -32,6 +32,11 @@ class RealEmbeddingService:
         self.model = None
         self._load_model()
     
+    @property
+    def active_model(self) -> str:
+        """Name of the model that produces the embeddings, or "mock" when no model could be loaded"""
+        return self.model_name if self.model else "mock"
+
     def _load_model(self):
         """Load the sentence-transformers model"""
         if not SENTENCE_TRANSFORMERS_AVAILABLE:
@@ -63,9 +68,9 @@ class RealEmbeddingService:
             
             return embeddings
         except Exception as e:
-            logger.error(f"Failed to generate embeddings: {e}")
-            # Fallback to mock embeddings
-            return self._generate_mock_embeddings(texts)
+            # Never store mock vectors as if the model had produced them
+            logger.error(f"Failed to generate embeddings: {type(e).__name__}")
+            raise
     
     def _generate_mock_embeddings(self, texts: List[str]) -> List[List[float]]:
         """Generate mock embeddings as fallback"""

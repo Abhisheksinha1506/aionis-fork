@@ -96,25 +96,23 @@ func TestKnowledgeMemoryService_TenantIsolationAcrossProjects(t *testing.T) {
 	require.NoError(t, svc.processIntoKnowledgeGraph(ctxA, memA, sharedSessionID, sharedAgentID))
 	require.NoError(t, svc.processIntoKnowledgeGraph(ctxB, memB, sharedSessionID, sharedAgentID))
 
-	resA, err := svc.SearchMemory(ctxA, &memory.MemorySearchQuery{
+	resA, err := svc.searchFacts(ctxA, &memory.MemorySearchQuery{
 		Text:     "Secret",
 		AgentID:  sharedAgentID,
 		Metadata: map[string]any{"session_id": sharedSessionID},
-		Limit:    10,
-	})
+	}, 10)
 	require.NoError(t, err)
-	require.Len(t, resA.Facts, 1)
-	assert.Contains(t, resA.Facts[0].Content, "Secret A")
-	assert.NotContains(t, resA.Facts[0].Content, "Secret B")
+	require.Len(t, resA, 1)
+	assert.Contains(t, resA[0].Content, "Secret A")
+	assert.NotContains(t, resA[0].Content, "Secret B")
 
-	resB, err := svc.SearchMemory(ctxB, &memory.MemorySearchQuery{
+	resB, err := svc.searchFacts(ctxB, &memory.MemorySearchQuery{
 		Text:     "Secret",
 		AgentID:  sharedAgentID,
 		Metadata: map[string]any{"session_id": sharedSessionID},
-		Limit:    10,
-	})
+	}, 10)
 	require.NoError(t, err)
-	require.Len(t, resB.Facts, 1)
-	assert.Contains(t, resB.Facts[0].Content, "Secret B")
-	assert.NotContains(t, resB.Facts[0].Content, "Secret A")
+	require.Len(t, resB, 1)
+	assert.Contains(t, resB[0].Content, "Secret B")
+	assert.NotContains(t, resB[0].Content, "Secret A")
 }

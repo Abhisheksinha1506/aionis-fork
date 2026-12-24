@@ -2,6 +2,7 @@ package sessiontypes
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"time"
@@ -112,7 +113,11 @@ func (s *PostgresStore) List(ctx context.Context, agentGroupID *string) ([]*Sess
 	query := s.db.NewSelect().Model(&[]SessionTypeSchema{}).Where("project_id = ?", projectID)
 
 	if agentGroupID != nil {
-		query = query.Where("agent_group_ids ? ?", *agentGroupID)
+		groupJSON, err := json.Marshal([]string{*agentGroupID})
+		if err != nil {
+			return nil, fmt.Errorf("failed to encode agent group filter: %w", err)
+		}
+		query = query.Where("agent_group_ids @> ?::jsonb", string(groupJSON))
 	}
 
 	var schemas []SessionTypeSchema

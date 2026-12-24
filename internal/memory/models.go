@@ -80,6 +80,10 @@ type Message struct {
 	TokenCount int `json:"token_count"`
 	// Vector embedding for semantic search
 	Embedding []float32 `json:"embedding,omitempty"`
+	// The model that produced Embedding; empty when unknown, such as for a vector sent by the client
+	EmbeddingModel string `json:"-"`
+	// Semantic similarity to the query; set only in search results
+	Score float64 `json:"score,omitempty"`
 }
 
 // Memory represents a collection of messages and facts for an agent session

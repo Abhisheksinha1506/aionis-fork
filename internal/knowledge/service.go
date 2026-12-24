@@ -34,6 +34,14 @@ const (
 	lockWaitTimeout = 30 * time.Second
 	// lockRetryInterval is the delay between attempts to take a session lock.
 	lockRetryInterval = 50 * time.Millisecond
+
+	defaultSearchLimit = 10
+	maxSearchLimit     = 100
+	// minSearchScore is the lowest cosine similarity that counts as a match by meaning. A lower request
+	// is raised to it, because unrelated short texts often score between 0 and 0.2.
+	minSearchScore = 0.3
+	// queryEmbeddingTimeout bounds the embedding of a search query, which then falls back to text.
+	queryEmbeddingTimeout = 10 * time.Second
 )
 
 // initializeDatabase initializes PostgreSQL database connection
@@ -227,8 +235,16 @@ func (s *KnowledgeMemoryService) HealthCheck(ctx context.Context) error {
 	return nil
 }
 
+// sessionLock names the advisory lock of one agent in a session, or of the whole session when agentID is
+// empty. A whole-session lock excludes every agent lock of that session.
+type sessionLock struct {
+	groupID string
+	agentID string
+}
+
 // withSessionLock runs work while holding a PostgreSQL advisory lock for the caller's project, session
-// and agent, so graph and message writes from any server instance cannot interleave. It returns an
+// and agent, so graph and message writes from any server instance cannot interleave. An empty agentID
+// locks the session for every agent. It returns an
 // ErrLockAcquisitionFailed error without running work if the lock is not free within lockWaitTimeout.
 //
 // A client disconnect stops the wait but not work, which runs for at most maxLockedWork: abandoning a
@@ -237,9 +253,9 @@ func (s *KnowledgeMemoryService) withSessionLock(ctx context.Context, sessionID,
 	waitCtx, cancel := context.WithTimeout(ctx, lockWaitTimeout)
 	defer cancel()
 
-	key := fmt.Sprintf("%q/%q", tenant.NamespaceGroupID(ctx, sessionID), agentID)
+	lock := sessionLock{groupID: tenant.NamespaceGroupID(ctx, sessionID), agentID: agentID}
 	for {
-		release, acquired, err := s.trySessionLock(waitCtx, key)
+		release, acquired, err := s.trySessionLock(waitCtx, lock)
 		if err != nil {
 			return zerrors.NewAdvisoryLockError(err)
 		}
@@ -281,9 +297,9 @@ func (s *KnowledgeMemoryService) releaseProjectLock(projectID string) {
 	}
 }
 
-// trySessionLock makes one attempt to take the advisory lock for key. Only a successful attempt keeps
+// trySessionLock makes one attempt to take lock. Only a successful attempt keeps
 // its connection and project reservation, until release is called, so waiting writes use up neither.
-func (s *KnowledgeMemoryService) trySessionLock(ctx context.Context, key string) (release func(), acquired bool, err error) {
+func (s *KnowledgeMemoryService) trySessionLock(ctx context.Context, lock sessionLock) (release func(), acquired bool, err error) {
 	projectID := tenant.ProjectIDFromContext(ctx)
 	if !s.reserveProjectLock(projectID) {
 		return nil, false, nil
@@ -309,7 +325,15 @@ func (s *KnowledgeMemoryService) trySessionLock(ctx context.Context, key string)
 		_ = conn.Close()
 	}
 
-	err = tx.NewRaw("SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))", key).Scan(ctx, &acquired)
+	sessionKey := fmt.Sprintf("%q", lock.groupID)
+	if lock.agentID == "" {
+		err = tx.NewRaw("SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))", sessionKey).Scan(ctx, &acquired)
+	} else {
+		// Agents share the session lock, so they exclude a whole-session lock but not each other.
+		err = tx.NewRaw(
+			"SELECT pg_try_advisory_xact_lock_shared(hashtextextended(?, 0)) AND pg_try_advisory_xact_lock(hashtextextended(?, 0))",
+			sessionKey, fmt.Sprintf("%s/%q", sessionKey, lock.agentID)).Scan(ctx, &acquired)
+	}
 	if err != nil || !acquired {
 		closeTx()
 		return nil, false, err
@@ -323,17 +347,63 @@ func (s *KnowledgeMemoryService) trySessionLock(ctx context.Context, key string)
 // PutMemory stores memory in PostgreSQL and processes it into knowledge graph.
 // Writes to the same session and agent run one at a time.
 func (s *KnowledgeMemoryService) PutMemory(ctx context.Context, sessionID, agentID string, mem *memory.Memory, skipProcessing bool) error {
-	// Check the count before paying for embeddings; the store enforces the same limits.
-	if count := len(mem.Messages); count == 0 || count > memory.MaxMessagesPerMemory {
-		return fmt.Errorf("memory must contain 1 to %d messages, got %d", memory.MaxMessagesPerMemory, count)
-	}
-	// Embed before locking, so a slow embedding provider does not hold up other writes.
-	if err := s.embedMessages(ctx, mem.Messages); err != nil {
+	if err := s.prepareMessages(ctx, mem.Messages); err != nil {
 		return err
 	}
 	return s.withSessionLock(ctx, sessionID, agentID, func(ctx context.Context) error {
 		return s.putMemory(ctx, sessionID, agentID, mem, skipProcessing)
 	})
+}
+
+// ReplaceMemory stores mem and then deletes the agent's older messages in the session. The new messages
+// are stored first, so a failure never loses the old ones; the whole call can be retried.
+func (s *KnowledgeMemoryService) ReplaceMemory(ctx context.Context, sessionID, agentID string, mem *memory.Memory) error {
+	if err := s.prepareMessages(ctx, mem.Messages); err != nil {
+		return err
+	}
+	return s.withSessionLock(ctx, sessionID, agentID, func(ctx context.Context) error {
+		old, err := s.pgStore.GetMessages(ctx, sessionID, agentID, "", 0, uuid.Nil)
+		if err != nil {
+			return fmt.Errorf("failed to load session messages: %w", err)
+		}
+		if err := s.putMemory(ctx, sessionID, agentID, mem, false); err != nil {
+			return err
+		}
+		if len(old) == 0 {
+			return nil
+		}
+		oldUUIDs := make([]uuid.UUID, len(old))
+		for i, msg := range old {
+			oldUUIDs[i] = msg.UUID
+		}
+		return s.deleteMessages(ctx, sessionID, agentID, oldUUIDs)
+	})
+}
+
+// DeleteSessionData deletes the graph data and messages of every agent in a session, then runs finish
+// while the session is still locked against writes. If any step fails, the call can be retried.
+func (s *KnowledgeMemoryService) DeleteSessionData(ctx context.Context, sessionID string, finish func(ctx context.Context) error) error {
+	return s.withSessionLock(ctx, sessionID, "", func(ctx context.Context) error {
+		if err := s.knowledgeClient.Initialize(ctx); err != nil {
+			return fmt.Errorf("failed to initialize knowledge client: %w", err)
+		}
+		if err := s.knowledgeClient.DeleteGroup(ctx, tenant.NamespaceGroupID(ctx, sessionID)); err != nil {
+			return err
+		}
+		if err := s.pgStore.DeleteSessionMessages(ctx, sessionID); err != nil {
+			return err
+		}
+		return finish(ctx)
+	})
+}
+
+// prepareMessages checks the message count and then embeds the messages. Call it before locking, so a
+// slow embedding provider does not hold up other writes. The store enforces the same limits.
+func (s *KnowledgeMemoryService) prepareMessages(ctx context.Context, messages []memory.Message) error {
+	if count := len(messages); count == 0 || count > memory.MaxMessagesPerMemory {
+		return fmt.Errorf("memory must contain 1 to %d messages, got %d", memory.MaxMessagesPerMemory, count)
+	}
+	return s.embedMessages(ctx, messages)
 }
 
 // embedMessages sets the embedding of every message that has content and no embedding yet.
@@ -350,15 +420,16 @@ func (s *KnowledgeMemoryService) embedMessages(ctx context.Context, messages []m
 		return nil
 	}
 
-	embeddings, err := s.embeddingService.GenerateEmbeddings(ctx, texts)
+	batch, err := s.embeddingService.Embed(ctx, texts)
 	if err != nil {
 		return fmt.Errorf("failed to generate message embeddings: %w", err)
 	}
-	if len(embeddings) != len(pending) {
-		return fmt.Errorf("expected %d message embeddings, got %d", len(pending), len(embeddings))
+	if len(batch.Vectors) != len(pending) {
+		return fmt.Errorf("expected %d message embeddings, got %d", len(pending), len(batch.Vectors))
 	}
 	for i, index := range pending {
-		messages[index].Embedding = embeddings[i]
+		messages[index].Embedding = batch.Vectors[i]
+		messages[index].EmbeddingModel = batch.Model
 	}
 	return nil
 }
@@ -450,76 +521,76 @@ func (s *KnowledgeMemoryService) processIntoKnowledgeGraph(ctx context.Context, 
 	return nil
 }
 
-// SearchMemory performs semantic search using Knowledge graph (the primary search system)
+// SearchMemory finds messages of every agent in the session named by the "session_id" metadata, by text
+// and by meaning, together with matching facts from the knowledge graph. Embedding and graph failures are
+// logged and leave a text search. Without a session it returns facts only.
 func (s *KnowledgeMemoryService) SearchMemory(ctx context.Context, query *memory.MemorySearchQuery) (*memory.MemorySearchResult, error) {
-	s.logger.Debug("Starting knowledge graph search",
-		zap.String("query", query.Text),
-		zap.String("agentID", query.AgentID))
+	limit := query.Limit
+	if limit <= 0 {
+		limit = defaultSearchLimit
+	}
+	limit = min(limit, maxSearchLimit)
 
-	// FIXED: For multi-agent collaboration, search should be session-scoped
-	// Check if sessionID is provided in metadata, otherwise fallback to agentID scope
-	var groupIDs []string
-	if sessionIDMeta, exists := query.Metadata["session_id"]; exists {
-		if sessionID, ok := sessionIDMeta.(string); ok && sessionID != "" {
-			// Use tenant-namespaced sessionID for multi-agent knowledge sharing
-			groupIDs = append(groupIDs, tenant.NamespaceGroupID(ctx, sessionID))
-			s.logger.Debug("Using session-scoped search", zap.String("session_id", sessionID))
+	sessionID, _ := query.Metadata["session_id"].(string)
+	if sessionID == "" {
+		facts, err := s.searchFacts(ctx, query, limit)
+		if err != nil {
+			return nil, err
 		}
-	} else if query.AgentID != "" {
-		// Fallback to tenant-namespaced agent-scoped search for backward compatibility
-		groupIDs = append(groupIDs, tenant.NamespaceGroupID(ctx, query.AgentID))
-		s.logger.Debug("Using agent-scoped search", zap.String("agent_id", query.AgentID))
-	} else {
-		// Ensure search is still scoped to the caller's project_id prefix
-		groupIDs = append(groupIDs, tenant.ProjectIDFromContext(ctx))
+		return &memory.MemorySearchResult{Messages: []memory.Message{}, Facts: facts, TotalCount: len(facts)}, nil
 	}
 
-	// Use Knowledge search - this IS the basic search system
-	result, err := s.knowledgeClient.Search(ctx, query.Text, groupIDs, query.Limit)
+	embedCtx, cancel := context.WithTimeout(ctx, queryEmbeddingTimeout)
+	defer cancel()
+	embedding, err := s.embeddingService.Embed(embedCtx, []string{query.Text})
+	if err != nil {
+		s.logger.Warn("Failed to embed search query; searching by text only", zap.Error(err))
+		embedding = nil
+	}
+	messages, err := s.pgStore.SearchSessionMessages(ctx, sessionID, query.Text, embedding, max(query.MinScore, minSearchScore), limit)
+	if err != nil {
+		return nil, err
+	}
+
+	facts, err := s.searchFacts(ctx, query, limit)
+	if err != nil {
+		s.logger.Warn("Failed to search knowledge graph; returning messages only", zap.Error(err))
+		facts = []memory.Fact{}
+	}
+	return &memory.MemorySearchResult{Messages: messages, Facts: facts, TotalCount: len(messages)}, nil
+}
+
+// searchFacts searches the knowledge graph within the query's session, or else its agent, or else the
+// caller's project.
+func (s *KnowledgeMemoryService) searchFacts(ctx context.Context, query *memory.MemorySearchQuery, limit int) ([]memory.Fact, error) {
+	groupID := tenant.ProjectIDFromContext(ctx)
+	if sessionID, _ := query.Metadata["session_id"].(string); sessionID != "" {
+		groupID = tenant.NamespaceGroupID(ctx, sessionID)
+	} else if query.AgentID != "" {
+		groupID = tenant.NamespaceGroupID(ctx, query.AgentID)
+	}
+
+	result, err := s.knowledgeClient.Search(ctx, query.Text, []string{groupID}, limit)
 	if err != nil {
 		return nil, fmt.Errorf("knowledge graph search failed: %w", err)
 	}
 
-	// Convert Knowledge results to MemorySearchResult
-	var searchMessages []memory.Message
-	var searchFacts []memory.Fact
-
+	facts := make([]memory.Fact, 0, len(result.Results))
 	for _, edge := range result.Results {
-		// Create message from edge fact
-		message := memory.Message{
-			UUID:       uuid.New(),
-			Role:       "assistant",
-			Content:    edge.Fact,
-			CreatedAt:  time.Now(),
-			UpdatedAt:  time.Now(),
-			AgentID:    query.AgentID,
-			SessionID:  "",                 // No session for search results
-			TokenCount: len(edge.Fact) / 4, // Rough estimate
-		}
-		searchMessages = append(searchMessages, message)
-
-		// Also create a fact
-		fact := memory.Fact{
-			UUID:      uuid.New(),
+		// A malformed graph value leaves the zero UUID or time; the fact text is still useful.
+		id, _ := uuid.Parse(edge.UUID)
+		createdAt, _ := time.Parse(time.RFC3339Nano, edge.CreatedAt)
+		facts = append(facts, memory.Fact{
+			UUID:      id,
 			Content:   edge.Fact,
 			AgentID:   query.AgentID,
-			CreatedAt: time.Now(),
-			UpdatedAt: time.Now(),
+			CreatedAt: createdAt,
+			UpdatedAt: createdAt,
 			Rating:    0.8, // Default high rating for KG facts
-			Metadata:  map[string]any{"source": "knowledge_graph"},
-		}
-		searchFacts = append(searchFacts, fact)
+			Metadata:  map[string]any{"source": "knowledge_graph", "entity": edge.Name},
+		})
 	}
-
-	s.logger.Debug("Knowledge graph search completed",
-		zap.Int("results_count", len(searchMessages)),
-		zap.Strings("group_ids", groupIDs))
-
-	return &memory.MemorySearchResult{
-		Messages:   searchMessages,
-		Facts:      searchFacts,
-		TotalCount: len(searchMessages),
-	}, nil
+	return facts, nil
 }
 
 // GetMemory retrieves memory using Knowledge
