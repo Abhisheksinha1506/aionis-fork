@@ -53,7 +53,7 @@ jobs:
             ].each { |f| YAML.load_file(f) }
           '
           docker compose -f docker-compose.yml config --quiet
-          AIONIS_DB_PASSWORD=ci NEO4J_PASSWORD=ci AIONIS_CLUSTER_API_KEY=ci AIONIS_ENCRYPTION_KEY=ci AIONIS_WORKER_SECRET=ci \
+          AIONIS_DB_PASSWORD=ci NEO4J_PASSWORD=ci AIONIS_CLUSTER_API_KEY=ci AIONIS_ENCRYPTION_KEY=ci AIONIS_WORKER_SECRET=ci AIONIS_DOMAIN=api.example.com \
             docker compose -f docker-compose.prod.yml --profile bundled-db config --quiet
 
       - name: Check requirements files for local paths

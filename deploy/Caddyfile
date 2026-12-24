@@ -1,4 +1,4 @@
-{$AIONIS_DOMAIN:api.aionis.dev} {
+{$AIONIS_DOMAIN} {
 	encode gzip zstd
 
 	header {
