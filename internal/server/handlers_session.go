@@ -82,6 +82,11 @@ func createMemory(as *AppState) gin.HandlerFunc {
 			return
 		}
 
+		if err := memory.ValidateMessages(req.Messages); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
 		memoryData.AgentID = agentID
 
 		if memoryData.Metadata == nil {
@@ -202,6 +207,11 @@ func searchMemory(as *AppState) gin.HandlerFunc {
 			return
 		}
 
+		if len(searchText) > memory.MaxSearchQueryLength {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("query is too long (max %d bytes)", memory.MaxSearchQueryLength)})
+			return
+		}
+
 		if params.Limit <= 0 {
 			params.Limit = 10
 		}
@@ -250,6 +260,11 @@ func searchKnowledge(as *AppState) gin.HandlerFunc {
 
 		if err := c.ShouldBindQuery(&queryParams); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		if len(queryParams.Query) > memory.MaxSearchQueryLength {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("query is too long (max %d bytes)", memory.MaxSearchQueryLength)})
 			return
 		}
 
@@ -303,6 +318,11 @@ func createKnowledge(as *AppState) gin.HandlerFunc {
 
 		if agentID == "" || userID == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "agent_id and user_id are required"})
+			return
+		}
+
+		if err := memory.ValidateMessages(req.Messages); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 
@@ -361,6 +381,10 @@ func updateKnowledge(as *AppState) gin.HandlerFunc {
 
 		if len(req.Messages) == 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "messages are required and cannot be empty"})
+			return
+		}
+		if err := memory.ValidateMessages(req.Messages); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 		for i := range req.Messages {

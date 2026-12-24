@@ -2,7 +2,10 @@ package memory
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,6 +13,13 @@ import (
 	"github.com/aionis-ai/aionis/internal/tenant"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
+)
+
+const (
+	// maxSearchWords bounds the text conditions of one search; later words are ignored.
+	maxSearchWords = 32
+	// searchTimeout bounds one message search, so an expensive query cannot hold a shared connection.
+	searchTimeout = 5 * time.Second
 )
 
 // AionisMemoryStore implements the MemoryStore interface using PostgreSQL
@@ -397,7 +407,7 @@ func (s *AionisMemoryStore) searchMemoryBasic(ctx context.Context, query *Memory
 // SearchSessionMessages finds messages of every agent in a session, for the project in ctx. A message
 // matches if it contains every word of text, or if its embedding from the same model has a cosine
 // similarity to query of at least minScore. Text matches come first, then the most similar.
-// A nil query searches by text only.
+// A nil query searches by text only. The query is canceled after searchTimeout.
 func (s *AionisMemoryStore) SearchSessionMessages(ctx context.Context, sessionID, text string, query *numa.EmbeddingBatch, minScore float64, limit int) ([]Message, error) {
 	if sessionID == "" {
 		return nil, fmt.Errorf("sessionID cannot be empty")
@@ -413,12 +423,14 @@ func (s *AionisMemoryStore) SearchSessionMessages(ctx context.Context, sessionID
 
 	scored := s.db.NewSelect().
 		TableExpr("scoped").
+		// OFFSET 0 keeps PostgreSQL from repeating LOWER for every word.
+		Join("CROSS JOIN LATERAL (SELECT LOWER(content) AS content_lower OFFSET 0) AS lowered").
 		Column("uuid", "session_id", "agent_id", "role", "role_type", "content", "token_count", "metadata", "created_at", "updated_at")
 	if words := searchWords(text); len(words) > 0 {
 		var conditions []string
 		var patterns []any
 		for _, word := range words {
-			conditions = append(conditions, "LOWER(content) LIKE ?")
+			conditions = append(conditions, "content_lower LIKE ?")
 			// escapeLikePattern relies on backslash, the default LIKE escape character.
 			patterns = append(patterns, "%"+escapeLikePattern(word)+"%")
 		}
@@ -439,15 +451,21 @@ func (s *AionisMemoryStore) SearchSessionMessages(ctx context.Context, sessionID
 		TextMatch     bool    `bun:"text_match"`
 		Score         float64 `bun:"score"`
 	}
-	err := s.db.NewSelect().
-		With("scoped", scoped).
-		With("scored", scored).
-		TableExpr("scored").
-		ColumnExpr("*").
-		Where("text_match OR score >= ?", minScore).
-		OrderExpr("text_match DESC, score DESC, created_at DESC").
-		Limit(limit).
-		Scan(ctx, &rows)
+	err := s.db.RunInTx(ctx, &sql.TxOptions{ReadOnly: true}, func(ctx context.Context, tx bun.Tx) error {
+		// PostgreSQL stops the query itself, even if the client is gone.
+		if _, err := tx.NewRaw("SELECT set_config('statement_timeout', ?, true)", strconv.FormatInt(searchTimeout.Milliseconds(), 10)).Exec(ctx); err != nil {
+			return err
+		}
+		return tx.NewSelect().
+			With("scoped", scoped).
+			With("scored", scored).
+			TableExpr("scored").
+			ColumnExpr("*").
+			Where("text_match OR score >= ?", minScore).
+			OrderExpr("text_match DESC, score DESC, created_at DESC").
+			Limit(limit).
+			Scan(ctx, &rows)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to search messages: %w", err)
 	}
@@ -460,12 +478,17 @@ func (s *AionisMemoryStore) SearchSessionMessages(ctx context.Context, sessionID
 	return messages, nil
 }
 
-// searchWords splits text into lowercase words without surrounding punctuation.
+// searchWords returns the first maxSearchWords distinct words of text, in lowercase and without
+// surrounding punctuation.
 func searchWords(text string) []string {
 	var words []string
 	for _, field := range strings.Fields(strings.ToLower(text)) {
-		if word := strings.Trim(field, ".,;:!?\"'()[]"); word != "" {
-			words = append(words, word)
+		word := strings.Trim(field, ".,;:!?\"'()[]")
+		if word == "" || slices.Contains(words, word) {
+			continue
+		}
+		if words = append(words, word); len(words) == maxSearchWords {
+			break
 		}
 	}
 	return words

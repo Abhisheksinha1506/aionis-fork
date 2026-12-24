@@ -93,6 +93,7 @@ func serveSessionRequest(svc memory.MemoryService, method, path, body string) *h
 	as := &AppState{MemoryService: svc, Logger: zap.NewNop()}
 	router := gin.New()
 	router.DELETE("/sessions/v1/:sessionId/memories/", deleteMemory(as))
+	router.POST("/sessions/v1/:sessionId/memories/", createMemory(as))
 	router.POST("/sessions/v1/:sessionId/knowledge/", createKnowledge(as))
 	router.PUT("/sessions/v1/:sessionId/knowledge/", updateKnowledge(as))
 	router.DELETE("/sessions/v1/:sessionId/knowledge/", deleteKnowledge(as))
@@ -201,5 +202,23 @@ func TestDeleteSession_KeepsSessionWhenContentDeletionFails(t *testing.T) {
 			assert.Equal(t, tc.status, w.Code)
 			assert.Equal(t, tc.deleted, manager.deleted)
 		})
+	}
+}
+
+func TestSessionRoutes_RejectOversizedInput(t *testing.T) {
+	message := func(size int) string {
+		return `{"messages":[{"role":"user","content":"` + strings.Repeat("a", size) + `"}]}`
+	}
+	tooMany := `{"messages":[` + strings.Repeat(`{"role":"user","content":"a"},`, memory.MaxMessagesPerMemory) + `{"role":"user","content":"a"}]}`
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "memories"}, {http.MethodPost, "knowledge"}, {http.MethodPut, "knowledge"},
+	} {
+		svc, _ := newDeleteTestService(0)
+		for _, body := range []string{message(memory.MaxMessageLength + 1), tooMany, `{"messages":[]}`} {
+			assert.Equal(t, http.StatusBadRequest, serveSessionRequest(svc, tc.method, tc.path, body).Code, "%s %s", tc.method, tc.path)
+		}
+		assert.Nil(t, svc.lastPutMem)
+		assert.Nil(t, svc.lastReplaceMem)
+		assert.Less(t, serveSessionRequest(svc, tc.method, tc.path, message(memory.MaxMessageLength)).Code, 300, "%s %s", tc.method, tc.path)
 	}
 }
