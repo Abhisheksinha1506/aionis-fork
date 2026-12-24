@@ -13,6 +13,7 @@ A demonstration of Agent-to-Agent (A2A) collaboration over shared memory and kno
    ```bash
    pip install -r requirements.txt
    ```
+   The scripts also import the `aionisdb` package, which this repository does not contain. They do not run without it.
 
 2. **Register agents and run the quick check:**
    ```bash
