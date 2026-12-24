@@ -1,6 +1,6 @@
 # Contributing to Aionis
 
-Thank you for your interest in contributing to **Aionis** (`github.com/aionis-ai/aionis`)!  
+Thank you for your interest in contributing to **Aionis** ([`github.com/Abhisheksinha1506/aionis-fork`](https://github.com/Abhisheksinha1506/aionis-fork))!  
 For architecture and quick-start details, see [README.md](README.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ---
