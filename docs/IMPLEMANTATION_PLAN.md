@@ -1,6 +1,6 @@
 # Aionis SaaS Architecture & Implementation Blueprint
 
-This document summarizes the open-core SaaS architecture implemented in **Aionis** (`https://api.aionis.dev` | `https://github.com/aionis-ai/aionis`).
+This document summarizes the open-core SaaS architecture implemented in **Aionis** (`https://github.com/Abhisheksinha1506/aionis-fork`).
 
 ## 1. Persistent AI Worker (`internal/knowledge/python/worker_server.py`)
 * Replaces per-request Python subprocess spawning with a long-lived FastAPI service (`:8091`) loading `all-MiniLM-L6-v2` and the Neo4j async driver once at startup.
