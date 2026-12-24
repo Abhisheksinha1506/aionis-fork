@@ -18,8 +18,8 @@ func TestLoadAionisYAMLExample(t *testing.T) {
 	assert.Equal(t, "aionis", Postgres().User)
 	assert.Equal(t, "aionis", Postgres().Database)
 	assert.Equal(t, "http://127.0.0.1:8091", Numa().WorkerURL)
-	assert.Equal(t, "https://checkout.aionis.dev", Billing().CheckoutURL)
-	assert.Equal(t, "https://portal.aionis.dev", Billing().PortalURL)
+	assert.Equal(t, "https://checkout.example.com", Billing().CheckoutURL)
+	assert.Equal(t, "https://portal.example.com", Billing().PortalURL)
 	assert.True(t, Auth().OpenSignup)
 	assert.True(t, Console().Enabled)
 }
