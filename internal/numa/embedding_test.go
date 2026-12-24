@@ -61,7 +61,7 @@ func TestSentenceTransformersEmbeddingService_ErrorsAndTimeout(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		svc := NewSentenceTransformersEmbeddingService(srv.URL)
+		svc := NewSentenceTransformersEmbeddingService(srv.URL, "")
 		_, err := svc.GenerateEmbeddings(context.Background(), []string{"hello"})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "status 500")
@@ -74,7 +74,7 @@ func TestSentenceTransformersEmbeddingService_ErrorsAndTimeout(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		svc := NewSentenceTransformersEmbeddingService(srv.URL)
+		svc := NewSentenceTransformersEmbeddingService(srv.URL, "")
 		_, err := svc.GenerateEmbeddings(context.Background(), []string{"hello"})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "expected embedding dimension 384")
@@ -87,10 +87,41 @@ func TestSentenceTransformersEmbeddingService_ErrorsAndTimeout(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		svc := NewSentenceTransformersEmbeddingService(srv.URL)
+		svc := NewSentenceTransformersEmbeddingService(srv.URL, "")
 		svc.httpClient.Timeout = 40 * time.Millisecond
 
 		_, err := svc.GenerateEmbeddings(context.Background(), []string{"hello"})
 		require.Error(t, err)
 	})
+}
+
+func TestNewEmbeddingService_LocalSendsWorkerSecret(t *testing.T) {
+	var auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	svc, err := NewEmbeddingService(EmbeddingServiceConfig{Provider: "local", BaseURL: srv.URL, WorkerSecret: "worker-secret"})
+	require.NoError(t, err)
+	_, err = svc.GenerateEmbedding(context.Background(), "hello")
+	require.Error(t, err)
+	assert.Equal(t, "Bearer worker-secret", auth)
+}
+
+func TestEmbeddingServices_OmitProviderResponseFromErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("echoed private text"))
+	}))
+	defer srv.Close()
+
+	for _, provider := range []string{"openai", "local"} {
+		svc, err := NewEmbeddingService(EmbeddingServiceConfig{Provider: provider, APIKey: "test-key", BaseURL: srv.URL})
+		require.NoError(t, err)
+		_, err = svc.GenerateEmbeddings(context.Background(), []string{"hello"})
+		require.ErrorContains(t, err, "status 401")
+		assert.NotContains(t, err.Error(), "echoed private text")
+	}
 }

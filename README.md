@@ -88,7 +88,7 @@ docker exec -i aionis_postgres psql -U aionis -d aionis < database_setup.sql
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python -m uvicorn internal.knowledge.python.worker_server:app --host 0.0.0.0 --port 8091
+AIONIS_ALLOW_DEFAULT_AUTH=true python -m uvicorn internal.knowledge.python.worker_server:app --host 127.0.0.1 --port 8091
 
 # 3. Build and run the Go server (in a second terminal)
 go build -o aionis-server ./cmd/aionis-server
@@ -132,6 +132,7 @@ Response returns your one-time `aionis_live_...` API key:
 
 * **Cluster Management (`/cluster/v1/*`):** `users`, `agents`, `agent-groups`, `session-types`, `sessions`, and `monitoring`.
 * **Session Memory (`/sessions/v1/:sessionId/memories/*`):** `GET /`, `POST /`, `GET /search`, `DELETE /` (requires `?agent_id=...&user_id=...`).
+  * `DELETE /` without a body deletes all of the agent's messages in the session. Send `{"message_uuids":["..."]}` to delete only those messages. Both forms also remove the derived knowledge graph data and return `deleted_count`.
 * **Session Knowledge (`/sessions/v1/:sessionId/knowledge/*`):** `GET /`, `POST /`, `PUT /`, `DELETE /`.
 
 ```bash
@@ -205,8 +206,9 @@ All `AIONIS_*` variables also support legacy `AIONIS_*` fallbacks.
 | `AIONIS_DB_USER` / `AIONIS_DB_PASSWORD` / `AIONIS_DB_NAME` | `aionis` / `aionis_pass` / `aionis` | PostgreSQL credentials |
 | `AIONIS_NEO4J_URI` / `AIONIS_NEO4J_USERNAME` / `AIONIS_NEO4J_PASSWORD` | `bolt://localhost:7687` / `neo4j` / `password` | Neo4j connection |
 | `AIONIS_WORKER_URL` | `http://127.0.0.1:8091` | Persistent Python FastAPI worker URL |
+| `AIONIS_WORKER_SECRET` | `""` | Shared secret between the API server and the worker. Set the same value on both; neither starts without it unless `AIONIS_ALLOW_DEFAULT_AUTH=true` |
 | `AIONIS_CLUSTER_API_KEY` | `aionis_cluster_default_key` | Super-admin / OSS fallback key |
-| `AIONIS_ALLOW_DEFAULT_AUTH` | `false` | Opt-in to default dev key |
+| `AIONIS_ALLOW_DEFAULT_AUTH` | `false` | Opt-in to the default dev key and to running without a worker secret |
 | `AIONIS_ENCRYPTION_KEY` | `""` | AES-256-GCM secret for BYOK OpenAI keys |
 | `AIONIS_OPEN_SIGNUP` / `AIONIS_SIGNUP_SECRET` | `true` / `""` | Control self-serve `/control/v1/signup` |
 | `AIONIS_STRIPE_WEBHOOK_SECRET` | `""` | Stripe HMAC-SHA256 webhook secret |

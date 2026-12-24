@@ -6,13 +6,14 @@ eliminating per-request Python subprocess spawning.
 """
 
 from contextlib import asynccontextmanager
+import hmac
 import logging
 import os
 from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 import uvicorn
@@ -39,6 +40,19 @@ logging.basicConfig(
 logger = logging.getLogger("aionis-worker")
 
 
+def _secret_optional() -> bool:
+    """Report whether the operator opted in to running without a worker secret (local development)."""
+    return any(_env(name).lower() in ("1", "t", "true") for name in ("ALLOW_DEFAULT_AUTH", "DEV_MODE"))
+
+
+def _is_authorized(auth_header: str) -> bool:
+    """Check the shared bearer secret in constant time. Without a configured secret, only opt-in passes."""
+    secret = _env("WORKER_SECRET")
+    if not secret:
+        return _secret_optional()
+    return hmac.compare_digest(auth_header.encode(), f"Bearer {secret}".encode())
+
+
 class EmbedRequest(BaseModel):
     texts: List[str] = Field(..., min_length=1)
     model: str = "all-MiniLM-L6-v2"
@@ -54,6 +68,15 @@ class AddEpisodeRequest(BaseModel):
     source_description: str = ""
     group_id: str = ""
     episode_type: str = "text"
+    agent_id: str = ""
+    message_uuids: List[str] = Field(default_factory=list)
+
+
+class DeleteMessagesRequest(BaseModel):
+    group_id: str = Field(..., min_length=1)
+    agent_id: str = Field(..., min_length=1)
+    message_uuids: List[str] = Field(..., min_length=1)
+    source_description: str = Field(..., min_length=1)
 
 
 class SearchKnowledgeRequest(BaseModel):
@@ -79,6 +102,12 @@ state = WorkerState()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not _env("WORKER_SECRET") and not _secret_optional():
+        raise RuntimeError(
+            "AIONIS_WORKER_SECRET is required; set it to the same value on the worker and aionis-server, "
+            "or set AIONIS_ALLOW_DEFAULT_AUTH=true for local development"
+        )
+
     model_name = _env("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
     neo4j_uri = _env("NEO4J_URI", "bolt://localhost:7687")
     neo4j_user = _env("NEO4J_USERNAME", "neo4j")
@@ -109,6 +138,15 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Aionis Python Worker", version="0.1.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def require_worker_secret(request: Request, call_next):
+    """Reject calls without the shared secret on every route except the health check."""
+    # Use the path the router matches. request.url is rebuilt from the Host header, which callers control.
+    if request.scope["path"] != "/health" and not _is_authorized(request.headers.get("Authorization", "")):
+        return JSONResponse(status_code=401, content={"detail": "Invalid or missing worker secret"})
+    return await call_next(request)
 
 
 @app.get("/health")
@@ -154,6 +192,20 @@ async def add_episode(req: AddEpisodeRequest) -> Dict[str, Any]:
         source_description=req.source_description,
         group_id=req.group_id,
         episode_type=req.episode_type or "text",
+        agent_id=req.agent_id,
+        message_uuids=req.message_uuids,
+    )
+
+
+@app.post("/knowledge/delete-messages")
+async def delete_messages(req: DeleteMessagesRequest) -> Dict[str, Any]:
+    if not state.neo4j_ready or state.knowledge_service is None:
+        raise HTTPException(status_code=503, detail="Knowledge service not initialized")
+    return await state.knowledge_service.delete_messages(
+        group_id=req.group_id,
+        agent_id=req.agent_id,
+        message_uuids=req.message_uuids,
+        source_description=req.source_description,
     )
 
 
@@ -179,6 +231,6 @@ async def get_episodes(req: GetEpisodesRequest) -> Dict[str, Any]:
 
 
 if __name__ == "__main__":
-    host = _env("WORKER_HOST", "0.0.0.0")
+    host = _env("WORKER_HOST", "127.0.0.1")
     port = int(_env("WORKER_PORT", "8091"))
     uvicorn.run(app, host=host, port=port)
