@@ -31,7 +31,7 @@ Aionis is a self-hosted server that stores conversation memory for your agents. 
 
 ## Features
 
-| | |
+| Feature | What it does |
 | :--- | :--- |
 | **Search by meaning** | Finds messages by words or by meaning, across every agent in a session. |
 | **Knowledge graph** | Extracts entities and relationships from messages into Neo4j, and returns them as facts. |
@@ -43,7 +43,7 @@ Aionis is a self-hosted server that stores conversation memory for your agents. 
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
     A[Agents and SDKs] -->|HTTP| S
     M[MCP clients] -->|SSE| G[MCP gateway<br/>:8092]
     G -->|HTTP| S[API server, Go<br/>:8080]
