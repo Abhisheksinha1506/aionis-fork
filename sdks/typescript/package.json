@@ -1,5 +1,5 @@
 {
-  "name": "@aionis/sdk",
+  "name": "aionis-client",
   "version": "0.1.0",
   "description": "Official TypeScript/JavaScript client SDK for Aionis shared memory and temporal knowledge graphs",
   "main": "./dist/src/index.js",
