@@ -161,7 +161,7 @@ cd sdks/typescript && npm ci && npm run build
 ```
 
 ```ts
-import { Aionis } from "@aionis/sdk";
+import { Aionis } from "aionis-client";
 
 const aionis = new Aionis({
   apiKey: "aionis_live_YOUR_KEY",
@@ -174,7 +174,7 @@ console.log(await aionis.searchMemory("session-1", "Acme contract"));
 ```
 
 > [!IMPORTANT]
-> Install both SDKs from this repository. The `@aionis/sdk` package on npm belongs to a different project. Both need the base URL of your own server.
+> Install both SDKs from this repository. They are not on npm or PyPI yet, and the `aionis` and `@aionis/sdk` packages on npm belong to other projects. Both need the base URL of your own server.
 
 ### MCP
 
