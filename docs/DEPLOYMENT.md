@@ -34,10 +34,10 @@ openssl rand -hex 32  # AIONIS_WORKER_SECRET (shared by aionis-server and the wo
 
 `AIONIS_WORKER_SECRET` is required. When upgrading an existing deployment, add it to `.env.prod` before restarting, or the stack will not start.
 
-Set these two values as well. Their defaults do not point to your deployment:
+Set the address and image source as well:
 
-- `AIONIS_DOMAIN`: your API domain, for example `api.example.com`. Caddy requests the TLS certificate for it.
-- `GITHUB_REPOSITORY_OWNER`: the lowercase GitHub account whose images you pull from `ghcr.io`, for example `abhisheksinha1506`.
+- `AIONIS_DOMAIN`: your API domain, for example `api.example.com`. Required. Caddy requests the TLS certificate for it.
+- `GITHUB_REPOSITORY_OWNER`: the lowercase GitHub account whose images you pull from `ghcr.io`. Defaults to `abhisheksinha1506`. Change it if you publish images from your own fork.
 
 Edit `.env.prod` with your generated secrets, webhook secrets (`AIONIS_STRIPE_WEBHOOK_SECRET`, `AIONIS_RAZORPAY_WEBHOOK_SECRET`), and database credentials.
 

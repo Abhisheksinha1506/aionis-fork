@@ -13,7 +13,7 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     environment:
-      AIONIS_DOMAIN: "${AIONIS_DOMAIN:-api.aionis.dev}"
+      AIONIS_DOMAIN: "${AIONIS_DOMAIN:?Set AIONIS_DOMAIN in .env.prod}"
     depends_on:
       aionis-server:
         condition: service_healthy
@@ -65,7 +65,7 @@ services:
     restart: unless-stopped
 
   worker:
-    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-aionis-ai}/aionis-worker:${AIONIS_IMAGE_TAG:-latest}
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-abhisheksinha1506}/aionis-worker:${AIONIS_IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile
@@ -91,7 +91,7 @@ services:
     restart: unless-stopped
 
   aionis-server:
-    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-aionis-ai}/aionis-server:${AIONIS_IMAGE_TAG:-latest}
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-abhisheksinha1506}/aionis-server:${AIONIS_IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile
@@ -115,7 +115,7 @@ services:
       AIONIS_WORKER_SECRET: "${AIONIS_WORKER_SECRET:?Set AIONIS_WORKER_SECRET in .env.prod}"
       AIONIS_CLUSTER_API_KEY: "${AIONIS_CLUSTER_API_KEY:?Set AIONIS_CLUSTER_API_KEY in .env.prod}"
       AIONIS_ENCRYPTION_KEY: "${AIONIS_ENCRYPTION_KEY:?Set AIONIS_ENCRYPTION_KEY in .env.prod}"
-      AIONIS_CORS_ALLOW_ORIGINS: "${AIONIS_CORS_ALLOW_ORIGINS:-https://api.aionis.dev}"
+      AIONIS_CORS_ALLOW_ORIGINS: "${AIONIS_CORS_ALLOW_ORIGINS:-https://${AIONIS_DOMAIN:?Set AIONIS_DOMAIN in .env.prod}}"
       AIONIS_OPEN_SIGNUP: "${AIONIS_OPEN_SIGNUP:-false}"
       AIONIS_SIGNUP_SECRET: "${AIONIS_SIGNUP_SECRET:-}"
       AIONIS_STRIPE_WEBHOOK_SECRET: "${AIONIS_STRIPE_WEBHOOK_SECRET:-}"
@@ -135,7 +135,7 @@ services:
     restart: unless-stopped
 
   mcp-gateway:
-    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-aionis-ai}/aionis-mcp-gateway:${AIONIS_IMAGE_TAG:-latest}
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-abhisheksinha1506}/aionis-mcp-gateway:${AIONIS_IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile
