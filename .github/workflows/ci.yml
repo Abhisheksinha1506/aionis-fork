@@ -196,7 +196,7 @@ jobs:
           AIONIS_ENCRYPTION_KEY: ci_aes256_encryption_secret_123456
           AIONIS_OPEN_SIGNUP: "true"
         run: |
-          pip install -q fastapi==0.115.12 uvicorn==0.34.0 pydantic==2.10.6 neo4j==5.28.1 numpy==2.2.3 httpx==0.28.1
+          pip install -q -r internal/mcp/requirements.txt neo4j==5.28.1 numpy==2.2.3
           python -m uvicorn internal.knowledge.python.worker_server:app --host 127.0.0.1 --port 8091 &
           WORKER_PID=$!
           trap "kill $WORKER_PID 2>/dev/null || true" EXIT
@@ -229,6 +229,16 @@ jobs:
           AIONIS_API_KEY="$API_KEY" python3 .github/scripts/e2e_delete_memory.py
           python3 .github/scripts/e2e_tenant_isolation.py
           python3 .github/scripts/e2e_search.py
+
+          AIONIS_BASE_URL=http://127.0.0.1:8080 python -m internal.mcp.server --transport sse --host 127.0.0.1 --port 8092 &
+          MCP_PID=$!
+          trap "kill $MCP_PID $SERVER_PID $WORKER_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8092/health >/dev/null; then break; fi
+            sleep 1
+          done
+          python3 .github/scripts/e2e_mcp_gateway.py
+
           curl -fsS -X PUT http://127.0.0.1:8080/control/v1/project/settings \
             -H "Authorization: Bearer $API_KEY" \
             -H "Content-Type: application/json" \
@@ -237,7 +247,7 @@ jobs:
 
   docker-build:
     name: Docker Compose & Buildx
-    needs: [lint-and-validate, go-test, python-test, typescript-sdk-test]
+    needs: [lint-and-validate, go-test, python-test, typescript-sdk-test, integration-test]
     runs-on: ubuntu-latest
     permissions:
       contents: read
