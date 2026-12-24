@@ -394,6 +394,102 @@ func (s *AionisMemoryStore) searchMemoryBasic(ctx context.Context, query *Memory
 	}, nil
 }
 
+// SearchSessionMessages finds messages of every agent in a session, for the project in ctx. A message
+// matches if it contains every word of text, or if its embedding from the same model has a cosine
+// similarity to query of at least minScore. Text matches come first, then the most similar.
+// A nil query searches by text only.
+func (s *AionisMemoryStore) SearchSessionMessages(ctx context.Context, sessionID, text string, query *numa.EmbeddingBatch, minScore float64, limit int) ([]Message, error) {
+	if sessionID == "" {
+		return nil, fmt.Errorf("sessionID cannot be empty")
+	}
+
+	// The session is filtered first and scored exactly. An approximate index scan would pick its
+	// candidates from all projects and could miss every message of this session.
+	scoped := s.db.NewSelect().
+		Model((*MessageSchema)(nil)).
+		Where("project_id = ?", tenant.ProjectUUIDFromContext(ctx)).
+		Where("session_id = ?", sessionID).
+		Where("deleted_at IS NULL")
+
+	scored := s.db.NewSelect().
+		TableExpr("scoped").
+		Column("uuid", "session_id", "agent_id", "role", "role_type", "content", "token_count", "metadata", "created_at", "updated_at")
+	if words := searchWords(text); len(words) > 0 {
+		var conditions []string
+		var patterns []any
+		for _, word := range words {
+			conditions = append(conditions, "LOWER(content) LIKE ?")
+			// escapeLikePattern relies on backslash, the default LIKE escape character.
+			patterns = append(patterns, "%"+escapeLikePattern(word)+"%")
+		}
+		scored = scored.ColumnExpr("("+strings.Join(conditions, " AND ")+") AS text_match", patterns...)
+	} else {
+		scored = scored.ColumnExpr("FALSE AS text_match")
+	}
+	if query != nil && len(query.Vectors) == 1 && query.Model != "" {
+		scored = scored.ColumnExpr(
+			"CASE WHEN embedding_model = ? THEN COALESCE(NULLIF(1 - (embedding <=> ?::vector), 'NaN'), 0) ELSE 0 END AS score",
+			query.Model, query.Vectors[0])
+	} else {
+		scored = scored.ColumnExpr("0::float8 AS score")
+	}
+
+	var rows []struct {
+		MessageSchema `bun:",extend"`
+		TextMatch     bool    `bun:"text_match"`
+		Score         float64 `bun:"score"`
+	}
+	err := s.db.NewSelect().
+		With("scoped", scoped).
+		With("scored", scored).
+		TableExpr("scored").
+		ColumnExpr("*").
+		Where("text_match OR score >= ?", minScore).
+		OrderExpr("text_match DESC, score DESC, created_at DESC").
+		Limit(limit).
+		Scan(ctx, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("failed to search messages: %w", err)
+	}
+
+	messages := make([]Message, len(rows))
+	for i, row := range rows {
+		messages[i] = *MessageSchemaToMessage(row.MessageSchema)
+		messages[i].Score = row.Score
+	}
+	return messages, nil
+}
+
+// searchWords splits text into lowercase words without surrounding punctuation.
+func searchWords(text string) []string {
+	var words []string
+	for _, field := range strings.Fields(strings.ToLower(text)) {
+		if word := strings.Trim(field, ".,;:!?\"'()[]"); word != "" {
+			words = append(words, word)
+		}
+	}
+	return words
+}
+
+// DeleteSessionMessages soft-deletes the messages of every agent in a session, for the project in ctx.
+func (s *AionisMemoryStore) DeleteSessionMessages(ctx context.Context, sessionID string) error {
+	if sessionID == "" {
+		return fmt.Errorf("sessionID cannot be empty")
+	}
+	now := time.Now()
+	_, err := s.db.NewUpdate().
+		Model((*MessageSchema)(nil)).
+		Where("project_id = ? AND session_id = ?", tenant.ProjectUUIDFromContext(ctx), sessionID).
+		Where("deleted_at IS NULL").
+		Set("deleted_at = ?", now).
+		Set("updated_at = ?", now).
+		Exec(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to delete session messages: %w", err)
+	}
+	return nil
+}
+
 // Message operations
 
 func (s *AionisMemoryStore) GetMessages(ctx context.Context, sessionID, agentID, spaceID string, lastNMessages int, beforeUUID uuid.UUID) ([]Message, error) {
@@ -529,26 +625,20 @@ func (s *AionisMemoryStore) PutMessages(ctx context.Context, sessionID, agentID,
 		return []Message{}, nil
 	}
 
-	// Generate embeddings if embedding service is available
+	// A message without an embedding is stored with NULL and found by its text only.
 	if s.embeddingService != nil {
-		// Generate embeddings BEFORE inserting - strictly required for memory functionality
 		for i := range messages {
 			if len(messages[i].Embedding) == 0 && messages[i].Content != "" {
-				embedding, err := s.embeddingService.GenerateEmbedding(ctx, messages[i].Content)
-				if err != nil {
-					// Log warning but continue with empty embedding for testing
-					messages[i].Embedding = []float32{}
-				} else {
-					messages[i].Embedding = embedding
+				if batch, err := s.embeddingService.Embed(ctx, []string{messages[i].Content}); err == nil && len(batch.Vectors) == 1 {
+					messages[i].Embedding = batch.Vectors[0]
+					messages[i].EmbeddingModel = batch.Model
 				}
 			}
 		}
-	} else {
-		// Log warning but continue - embeddings will be empty for testing
-		for i := range messages {
-			if len(messages[i].Embedding) == 0 {
-				messages[i].Embedding = []float32{} // Empty embedding for now
-			}
+	}
+	for i := range messages {
+		if len(messages[i].Embedding) == 0 {
+			messages[i].Embedding = nil // An empty vector is invalid in pgvector
 		}
 	}
 
@@ -596,7 +686,8 @@ func (s *AionisMemoryStore) UpdateMessages(ctx context.Context, sessionID, agent
 			Set("metadata = ?", message.Metadata)
 
 		if includeContent {
-			updateQuery = updateQuery.Set("content = ?", message.Content)
+			// The old embedding does not describe the new content.
+			updateQuery = updateQuery.Set("content = ?", message.Content).Set("embedding = NULL").Set("embedding_model = NULL")
 			if s.tokenCounter != nil {
 				updateQuery = updateQuery.Set("token_count = ?", s.tokenCounter.CountTokens(message.Content))
 			}

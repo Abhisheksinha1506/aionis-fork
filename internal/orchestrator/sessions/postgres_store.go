@@ -89,10 +89,6 @@ func (s *PostgresStore) DeleteSession(ctx context.Context, sessionID string) err
 		return fmt.Errorf("session with id %s not found or already deleted", sessionID)
 	}
 
-	// TODO: Implement KG cleanup logic for deleted sessions
-	// This should remove knowledge graph data tied to this session
-	// while preserving interaction logs for audit purposes
-
 	return nil
 }
 

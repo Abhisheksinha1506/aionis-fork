@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -55,7 +56,11 @@ func deleteSession(as *AppState) gin.HandlerFunc {
 		}
 
 		req := &sessions.DeleteSessionRequest{SessionID: sessionID}
-		if err := as.SessionService.DeleteSession(c.Request.Context(), req); err != nil {
+		// Delete the stored content first, so a failure leaves the session in place for a retry.
+		err := as.MemoryService.DeleteSessionData(c.Request.Context(), sessionID, func(ctx context.Context) error {
+			return as.SessionService.DeleteSession(ctx, req)
+		})
+		if err != nil {
 			as.Logger.Error("Failed to delete session", zap.String("session_id", sessionID), zap.Error(err))
 			if strings.Contains(err.Error(), "not found") {
 				c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})

@@ -214,6 +214,22 @@ func (g *KnowledgeClient) DeleteMessages(ctx context.Context, req KnowledgeDelet
 	return &result, nil
 }
 
+// DeleteGroup removes every episode, entity, and relationship of one group.
+func (g *KnowledgeClient) DeleteGroup(ctx context.Context, groupID string) error {
+	if !g.IsInitialized() {
+		return fmt.Errorf("knowledge client not initialized")
+	}
+
+	reqBody := struct {
+		GroupID string `json:"group_id"`
+	}{GroupID: groupID}
+	var result struct{}
+	if err := g.postJSON(ctx, "/knowledge/delete-group", reqBody, &result); err != nil {
+		return fmt.Errorf("failed to delete group from knowledge graph: %w", err)
+	}
+	return nil
+}
+
 // Search searches the knowledge graph via the worker HTTP API.
 func (g *KnowledgeClient) Search(ctx context.Context, query string, groupIDs []string, numResults int) (*KnowledgeSearchResult, error) {
 	if !g.IsInitialized() {

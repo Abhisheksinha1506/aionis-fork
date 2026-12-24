@@ -29,15 +29,17 @@ import (
 )
 
 type mockMemoryService struct {
-	mu           sync.Mutex
-	lastSearch   *memory.MemorySearchQuery
-	searchRes    *memory.MemorySearchResult
-	searchError  error
-	getMemRes    *memory.Memory
-	getMemErr    error
-	deletedUUIDs []uuid.UUID
-	lastPutMem   *memory.Memory
-	putMemErr    error
+	mu               sync.Mutex
+	lastSearch       *memory.MemorySearchQuery
+	searchRes        *memory.MemorySearchResult
+	searchError      error
+	getMemRes        *memory.Memory
+	getMemErr        error
+	lastReplaceMem   *memory.Memory
+	deleteSessionErr error
+	deletedUUIDs     []uuid.UUID
+	lastPutMem       *memory.Memory
+	putMemErr        error
 }
 
 func (m *mockMemoryService) Initialize(ctx context.Context) error         { return nil }
@@ -60,6 +62,18 @@ func (m *mockMemoryService) PutMemory(ctx context.Context, sessionID, agentID st
 	defer m.mu.Unlock()
 	m.lastPutMem = mem
 	return m.putMemErr
+}
+func (m *mockMemoryService) ReplaceMemory(ctx context.Context, sessionID, agentID string, mem *memory.Memory) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lastReplaceMem = mem
+	return m.putMemErr
+}
+func (m *mockMemoryService) DeleteSessionData(ctx context.Context, sessionID string, finish func(ctx context.Context) error) error {
+	if m.deleteSessionErr != nil {
+		return m.deleteSessionErr
+	}
+	return finish(ctx)
 }
 func (m *mockMemoryService) SearchMemory(ctx context.Context, query *memory.MemorySearchQuery) (*memory.MemorySearchResult, error) {
 	m.mu.Lock()
@@ -164,7 +178,7 @@ func TestSearchMemory_QueryBindingAndScoping(t *testing.T) {
 
 	t.Run("binds query param and enforces session and agent scoping", func(t *testing.T) {
 		body := strings.NewReader(`{"text":"evil","agent_id":"other-agent","metadata":{"session_id":"other-session"}}`)
-		req := httptest.NewRequest(http.MethodGet, "/sessions/v1/sess-123/memories/search?query=contract+terms&agent_id=agent-1&user_id=user-1&limit=5", body)
+		req := httptest.NewRequest(http.MethodGet, "/sessions/v1/sess-123/memories/search?query=contract+terms&agent_id=agent-1&user_id=user-1&limit=5&min_score=0.6", body)
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 
@@ -175,6 +189,7 @@ func TestSearchMemory_QueryBindingAndScoping(t *testing.T) {
 		assert.Equal(t, "contract terms", memSvc.lastSearch.Text)
 		assert.Equal(t, "agent-1", memSvc.lastSearch.AgentID)
 		assert.Equal(t, 5, memSvc.lastSearch.Limit)
+		assert.Equal(t, 0.6, memSvc.lastSearch.MinScore)
 		assert.Equal(t, "sess-123", memSvc.lastSearch.Metadata["session_id"])
 	})
 
@@ -389,6 +404,7 @@ func (m *mockAgentManager) DeleteAgent(ctx context.Context, req *agents.DeleteAg
 }
 
 type mockSessionManager struct {
+	deleted  []string
 	sessions map[string]*sessions.Session
 }
 
@@ -396,6 +412,7 @@ func (m *mockSessionManager) CreateSession(ctx context.Context, req *sessions.Cr
 	return nil, nil
 }
 func (m *mockSessionManager) DeleteSession(ctx context.Context, req *sessions.DeleteSessionRequest) error {
+	m.deleted = append(m.deleted, req.SessionID)
 	return nil
 }
 func (m *mockSessionManager) GetSession(ctx context.Context, sessionID string) (*sessions.Session, error) {
@@ -565,14 +582,7 @@ func TestValidateAgentAccess_SessionAndOwnership(t *testing.T) {
 func TestUpdateKnowledge_ValidationAndPersistence(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	oldMsgID := uuid.New()
-	memSvc := &mockMemoryService{
-		getMemRes: &memory.Memory{
-			SessionID: "sess-k1",
-			AgentID:   "agent-1",
-			Messages:  []memory.Message{{UUID: oldMsgID, Role: "user", Content: "old fact"}},
-		},
-	}
+	memSvc := &mockMemoryService{}
 	as := &AppState{
 		MemoryService: memSvc,
 		Logger:        zap.NewNop(),
@@ -589,11 +599,10 @@ func TestUpdateKnowledge_ValidationAndPersistence(t *testing.T) {
 		router.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusBadRequest, w.Code)
-		assert.Empty(t, memSvc.deletedUUIDs)
-		assert.Nil(t, memSvc.lastPutMem)
+		assert.Nil(t, memSvc.lastReplaceMem)
 	})
 
-	t.Run("deletes old messages and persists new messages via PutMemory", func(t *testing.T) {
+	t.Run("replaces the stored messages", func(t *testing.T) {
 		body := `{"messages":[{"role":"user","content":"new updated fact"}]}`
 		req := httptest.NewRequest(http.MethodPut, "/sessions/v1/sess-k1/knowledge/?agent_id=agent-1&user_id=user-1", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -602,12 +611,11 @@ func TestUpdateKnowledge_ValidationAndPersistence(t *testing.T) {
 		router.ServeHTTP(w, req)
 
 		require.Equal(t, http.StatusOK, w.Code)
-		assert.Equal(t, []uuid.UUID{oldMsgID}, memSvc.deletedUUIDs)
-		require.NotNil(t, memSvc.lastPutMem)
-		assert.Equal(t, "sess-k1", memSvc.lastPutMem.SessionID)
-		assert.Equal(t, "agent-1", memSvc.lastPutMem.AgentID)
-		assert.Equal(t, "user-1", memSvc.lastPutMem.Metadata["user_id"])
-		require.Len(t, memSvc.lastPutMem.Messages, 1)
-		assert.Equal(t, "new updated fact", memSvc.lastPutMem.Messages[0].Content)
+		require.NotNil(t, memSvc.lastReplaceMem)
+		assert.Equal(t, "sess-k1", memSvc.lastReplaceMem.SessionID)
+		assert.Equal(t, "agent-1", memSvc.lastReplaceMem.AgentID)
+		assert.Equal(t, "user-1", memSvc.lastReplaceMem.Metadata["user_id"])
+		require.Len(t, memSvc.lastReplaceMem.Messages, 1)
+		assert.Equal(t, "new updated fact", memSvc.lastReplaceMem.Messages[0].Content)
 	})
 }

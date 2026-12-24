@@ -29,6 +29,7 @@ class TestWorkerServer(unittest.TestCase):
 
         mock_emb = MagicMock()
         mock_emb.model_name = "all-MiniLM-L6-v2"
+        mock_emb.active_model = "mock"
         mock_emb.generate_embeddings.return_value = [[0.1] * 384]
 
         mock_kg = MagicMock()
@@ -45,6 +46,7 @@ class TestWorkerServer(unittest.TestCase):
 
         mock_kg.delete_messages = AsyncMock(return_value={"episodes": [["m1"]], "indexed_message_uuids": []})
 
+        mock_kg.delete_group = AsyncMock()
         self.mock_kg = mock_kg
         worker_server.state.embedding_service = mock_emb
         worker_server.state.knowledge_service = mock_kg
@@ -68,6 +70,7 @@ class TestWorkerServer(unittest.TestCase):
         emb_resp = self.client.post("/embed", json={"texts": ["hello world"]})
         self.assertEqual(emb_resp.status_code, 200)
         self.assertEqual(len(emb_resp.json()["embeddings"][0]), 384)
+        self.assertEqual(emb_resp.json()["model"], "mock")
 
         ep_resp = self.client.post("/knowledge/add-episode", json={
             "name": "ep",
@@ -95,6 +98,11 @@ class TestWorkerServer(unittest.TestCase):
         for missing in ("group_id", "agent_id", "message_uuids"):
             bad = {**body, missing: [] if missing == "message_uuids" else ""}
             self.assertEqual(self.client.post("/knowledge/delete-messages", json=bad).status_code, 422)
+
+    def test_delete_group_route(self):
+        self.assertEqual(self.client.post("/knowledge/delete-group", json={"group_id": "proj:sess"}).status_code, 200)
+        self.mock_kg.delete_group.assert_awaited_once_with("proj:sess")
+        self.assertEqual(self.client.post("/knowledge/delete-group", json={"group_id": ""}).status_code, 422)
 
     def test_every_route_except_health_requires_the_secret(self):
         paths = [r.path for r in worker_server.app.routes if r.path != "/health"]

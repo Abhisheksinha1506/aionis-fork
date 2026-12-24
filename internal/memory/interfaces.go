@@ -115,6 +115,11 @@ type MemoryService interface {
 	// Memory operations
 	GetMemory(ctx context.Context, sessionID, agentID string, lastNMessages int, opts ...FilterOption) (*Memory, error)
 	PutMemory(ctx context.Context, sessionID, agentID string, memory *Memory, skipProcessing bool) error
+	// ReplaceMemory stores memory and then removes the agent's older messages in the session, as one step
+	ReplaceMemory(ctx context.Context, sessionID, agentID string, memory *Memory) error
+	// DeleteSessionData removes the messages and knowledge graph data of every agent in the session, then
+	// runs finish before any other write to the session can start
+	DeleteSessionData(ctx context.Context, sessionID string, finish func(ctx context.Context) error) error
 	SearchMemory(ctx context.Context, query *MemorySearchQuery) (*MemorySearchResult, error)
 
 	// Message operations
