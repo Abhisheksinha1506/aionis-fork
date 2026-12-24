@@ -3,7 +3,7 @@
 Zero-dependency TypeScript/JavaScript client for **Aionis**. Set `baseUrl` to the address of your own server. It is required.
 
 ```ts
-import { Aionis } from "@aionis/sdk";
+import { Aionis } from "aionis-client";
 
 const aionis = new Aionis({
   apiKey: "aionis_live_YOUR_KEY",
