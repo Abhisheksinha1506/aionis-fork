@@ -19,7 +19,7 @@ RATING = "Overall risk rating is 7 of 10"
 
 # (text that identifies the prompt, text that must have reached it through Aionis, answer)
 ANSWERS = [
-    ("Answer: YES or NO", "", "YES"),
+    ("Answer: YES or NO", "", "Yes."),
     ("Analyze this legal contract", "", f"Contract analysis. {FINDING}. Compliance is not covered."),
     ("CONTRACT ANALYSIS FROM PREVIOUS AGENT", FINDING, f"Risk assessment. {RATING}."),
     ("CONTEXT FROM AIONIS SESSION", RATING, "Final contract report."),
@@ -63,7 +63,8 @@ class FakeClaude(BaseHTTPRequestHandler):
 
 
 def run(script, stdin="", expected=0, **env):
-    result = subprocess.run([sys.executable, f"demo/{script}"], input=stdin, capture_output=True, text=True,
+    # Run inside demo/, as its README says.
+    result = subprocess.run([sys.executable, script], cwd="demo", input=stdin, capture_output=True, text=True,
                             timeout=120, env={**demo_env, **env})
     output = result.stdout + result.stderr
     assert result.returncode == expected, f"{script} exited {result.returncode}:\n{output}"

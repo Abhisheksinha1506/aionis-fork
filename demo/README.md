@@ -52,7 +52,7 @@ Run these commands in the `demo` directory.
 | :--- | :--- | :--- |
 | `AIONIS_API_KEY` | none | Project API key (required) |
 | `AIONIS_BASE_URL` | `http://localhost:8080` | Aionis server |
-| `DEMO_CLAUDE_MODEL` | `claude-opus-5-6` | Claude model. The default needs an organization with 30-day data retention |
+| `DEMO_CLAUDE_MODEL` | `claude-opus-5-6` | Claude model. The default needs an organization with 30-day data retention. Another model must support `effort` and server-side `fallbacks`, so Haiku models do not work |
 | `DEMO_VERBOSE` | `true` | Print each agent's decisions and Aionis calls |
 
 ## Files
