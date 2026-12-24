@@ -215,7 +215,7 @@ def main():
             
             if choice == 3:
                 print("\n👋 Thanks for trying the Aionis A2A demo!")
-                print("   Learn more at: https://github.com/aionis-ai/aionis")
+                print("   Learn more at: https://github.com/Abhisheksinha1506/aionis-fork")
                 break
                 
             agent, demo_case_name, demo_description = demo_cases[choice]
