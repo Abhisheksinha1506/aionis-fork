@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   Aionis,
+  AionisOptions,
   AuthError,
   QuotaExceededError,
   RateLimitError,
@@ -34,7 +35,7 @@ test("Aionis TypeScript SDK endpoints, headers, and typed errors", async () => {
 
   const client = new Aionis({
     apiKey: "aionis_live_ts123",
-    baseUrl: "https://api.aionis.dev",
+    baseUrl: "http://aionis.test",
     agentId: "agent-1",
     userId: "user-1",
     openaiApiKey: "sk-byok",
@@ -60,10 +61,18 @@ test("Aionis TypeScript SDK endpoints, headers, and typed errors", async () => {
   assert.ok(calls[0].url.includes("user_id=user-1"));
 });
 
+test("Aionis TypeScript SDK requires baseUrl", () => {
+  // JavaScript callers have no type check, so the constructor must reject these.
+  for (const options of [undefined, {}, { baseUrl: "" }, { baseUrl: "  " }]) {
+    assert.throws(() => new Aionis(options as unknown as AionisOptions), /baseUrl is required/);
+  }
+});
+
 test("Aionis TypeScript SDK maps 401/402/429 to typed errors", async () => {
   const makeClient = (status: number) =>
     new Aionis({
       apiKey: "aionis_live_ts123",
+      baseUrl: "http://aionis.test",
       agentId: "agent-1",
       userId: "user-1",
       fetchImpl: async () => new Response(JSON.stringify({ error: `err ${status}` }), { status }),

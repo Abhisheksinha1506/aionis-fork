@@ -34,7 +34,7 @@ class TestAionisPythonSDK(unittest.TestCase):
 
         client = AionisClient(
             api_key="aionis_live_test123",
-            base_url="https://api.aionis.dev",
+            base_url="http://aionis.test",
             agent_id="agent-1",
             user_id="user-1",
             openai_api_key="sk-byok",
@@ -60,10 +60,18 @@ class TestAionisPythonSDK(unittest.TestCase):
         self.assertEqual(json.loads(captured[0].content)["messages"][0]["content"], "hello")
         client.close()
 
+    def test_base_url_is_required(self):
+        for client_class in (AionisClient, AsyncAionisClient):
+            for kwargs in ({}, {"base_url": ""}, {"base_url": "  "}):
+                with self.subTest(client=client_class.__name__, kwargs=kwargs):
+                    with self.assertRaisesRegex(ValueError, "base_url is required"):
+                        client_class(api_key="aionis_live_test123", **kwargs)
+
     def test_typed_exceptions(self):
         def make_client(status_code: int, body: dict) -> AionisClient:
             return AionisClient(
                 api_key="aionis_live_test123",
+                base_url="http://aionis.test",
                 agent_id="agent-1",
                 user_id="user-1",
                 transport=httpx.MockTransport(lambda _: httpx.Response(status_code, json=body)),
@@ -86,6 +94,7 @@ class TestAsyncAionisPythonSDK(unittest.IsolatedAsyncioTestCase):
 
         async with AsyncAionisClient(
             api_key="aionis_live_async",
+            base_url="http://aionis.test",
             transport=httpx.MockTransport(handler),
         ) as client:
             usage = await client.get_usage()

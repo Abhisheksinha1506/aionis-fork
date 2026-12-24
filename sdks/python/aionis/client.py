@@ -47,12 +47,15 @@ class _BaseClient:
     def __init__(
         self,
         api_key: str = "",
-        base_url: str = "https://api.aionis.dev",
+        base_url: str = "",
         agent_id: str = "",
         user_id: str = "",
         timeout: float = 30.0,
         openai_api_key: Optional[str] = None,
     ):
+        base_url = base_url.strip()
+        if not base_url:
+            raise ValueError('base_url is required, for example "http://localhost:8080"')
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key.strip()
         self.agent_id = agent_id
@@ -86,12 +89,12 @@ class _BaseClient:
 
 
 class AionisClient(_BaseClient):
-    """Synchronous Aionis HTTP client."""
+    """Synchronous Aionis HTTP client. Raises ValueError without a base_url."""
 
     def __init__(
         self,
         api_key: str = "",
-        base_url: str = "https://api.aionis.dev",
+        base_url: str = "",
         agent_id: str = "",
         user_id: str = "",
         timeout: float = 30.0,
@@ -204,12 +207,12 @@ class AionisClient(_BaseClient):
 
 
 class AsyncAionisClient(_BaseClient):
-    """Asynchronous Aionis HTTP client."""
+    """Asynchronous Aionis HTTP client. Raises ValueError without a base_url."""
 
     def __init__(
         self,
         api_key: str = "",
-        base_url: str = "https://api.aionis.dev",
+        base_url: str = "",
         agent_id: str = "",
         user_id: str = "",
         timeout: float = 30.0,
