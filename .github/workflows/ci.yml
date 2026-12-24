@@ -176,6 +176,8 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
           PGPASSWORD=aionis_pass psql -h 127.0.0.1 -U aionis -d aionis -c "CREATE EXTENSION IF NOT EXISTS vector;"
           PGPASSWORD=aionis_pass psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U aionis -d aionis -f database_setup.sql
+          # Existing databases re-run the same script to upgrade, so it must be repeatable.
+          PGPASSWORD=aionis_pass psql -v ON_ERROR_STOP=1 -q -h 127.0.0.1 -U aionis -d aionis -f database_setup.sql
 
       - name: Start worker and aionis-server and run E2E HTTP checks
         env:
@@ -224,6 +226,7 @@ jobs:
           curl -fsS http://127.0.0.1:8080/control/v1/usage -H "Authorization: Bearer $API_KEY"
           # Runs before the fake OpenAI key is stored, because writes use that key for embeddings.
           AIONIS_API_KEY="$API_KEY" python3 .github/scripts/e2e_delete_memory.py
+          python3 .github/scripts/e2e_tenant_isolation.py
           curl -fsS -X PUT http://127.0.0.1:8080/control/v1/project/settings \
             -H "Authorization: Bearer $API_KEY" \
             -H "Content-Type: application/json" \

@@ -44,12 +44,16 @@ class AionisMCPServer:
         
         logger.info(f"Aionis MCP Server initialized with base URL: {self.aionis_base_url}")
     
-    async def setup(self):
+    async def setup(self, transport: str = "stdio"):
         """Setup the MCP server"""
+        # Only a local stdio server may use its own key. The HTTP gateway serves other people, so each
+        # caller must send their own Authorization header.
+        api_key = os.getenv("AIONIS_API_KEY", "").strip() if transport == "stdio" else ""
         # Initialize Aionis client
         self.aionis_client = AionisSessionClient(
             base_url=self.aionis_base_url,
-            timeout=self.aionis_timeout
+            timeout=self.aionis_timeout,
+            default_auth_header=f"Bearer {api_key}" if api_key else "",
         )
         
         # Initialize tool handlers
@@ -90,7 +94,7 @@ class AionisMCPServer:
             if arguments is None:
                 arguments = {}
             
-            logger.info(f"Tool call: {name} with arguments: {arguments}")
+            logger.info(f"Tool call: {name}")  # Arguments hold private memory content
             
             try:
                 # Route to appropriate tool handler
@@ -125,7 +129,7 @@ class AionisMCPServer:
         logger.info("Starting Aionis MCP Server (transport=%s)...", transport)
 
         try:
-            await self.setup()
+            await self.setup(transport)
 
             if transport == "stdio":
                 async with mcp.server.stdio.stdio_server() as (read_stream, write_stream):

@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,6 +101,15 @@ func AccessControlMiddleware(as *AppState) gin.HandlerFunc {
 				return
 			}
 
+			if required := requiredScopes(path, method); !hasAnyScope(resolved.Scopes, required) {
+				c.JSON(http.StatusForbidden, gin.H{
+					"error":           "API key does not have the required scope",
+					"required_scopes": required,
+				})
+				c.Abort()
+				return
+			}
+
 			setTenantContext(c, as, resolved.OrgID, resolved.ProjectID, resolved.PlanTier, resolved.Scopes)
 
 			if IsAgentOnlyEndpoint(path, method) {
@@ -118,7 +128,7 @@ func AccessControlMiddleware(as *AppState) gin.HandlerFunc {
 			if projectID == "" {
 				projectID = tenant.DefaultProjectID
 			}
-			setTenantContext(c, as, tenant.DefaultOrgID, projectID, controlplane.PlanOSS, []string{"cluster:admin"})
+			setTenantContext(c, as, tenant.DefaultOrgID, projectID, controlplane.PlanOSS, []string{controlplane.ScopeClusterAdmin})
 
 			if IsAgentOnlyEndpoint(path, method) {
 				c.JSON(http.StatusForbidden, gin.H{
@@ -144,9 +154,19 @@ func AccessControlMiddleware(as *AppState) gin.HandlerFunc {
 			return
 		}
 
-		// 4. Reject invalid bearer tokens on session endpoints; allow unauthenticated OSS agent calls under DefaultProjectID
+		// 4. Reject invalid bearer tokens on session endpoints. Calls without a key use DefaultProjectID, and only
+		// where the operator opted in to default auth for local development.
 		if authHeader != "" {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid Authorization token"})
+			c.Abort()
+			return
+		}
+
+		if IsAgentOnlyEndpoint(path, method) && !config.Auth().AllowDefaultAuth {
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"error": "Authentication required",
+				"hint":  "Provide a Bearer aionis_live_... API key with the session:rw scope",
+			})
 			c.Abort()
 			return
 		}
@@ -159,6 +179,49 @@ func AccessControlMiddleware(as *AppState) gin.HandlerFunc {
 			}
 		}
 
+		c.Next()
+	}
+}
+
+// requiredScopes returns the scopes that allow a project API key to call the endpoint. Any one of them is
+// enough; an empty result means the endpoint needs no scope.
+func requiredScopes(path, method string) []string {
+	switch {
+	case IsAgentOnlyEndpoint(path, method):
+		return []string{controlplane.ScopeSessionRW}
+	case path == "/control/v1/usage" && method == http.MethodGet:
+		return []string{controlplane.ScopeSessionRW, controlplane.ScopeClusterAdmin}
+	case IsDeveloperOnlyEndpoint(path, method), strings.HasPrefix(path, "/control/v1"):
+		return []string{controlplane.ScopeClusterAdmin}
+	default:
+		return nil
+	}
+}
+
+// hasAnyScope reports whether granted contains at least one of the required scopes, or none are required.
+func hasAnyScope(granted, required []string) bool {
+	for _, scope := range required {
+		if slices.Contains(granted, scope) {
+			return true
+		}
+	}
+	return len(required) == 0
+}
+
+// RequestSizeMiddleware rejects bodies larger than maxBytes. Bodies without a declared length fail while
+// being read. A limit of zero or less disables the check.
+func RequestSizeMiddleware(maxBytes int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if maxBytes > 0 {
+			if c.Request.ContentLength > maxBytes {
+				c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{
+					"error":     "Request body too large",
+					"max_bytes": maxBytes,
+				})
+				return
+			}
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+		}
 		c.Next()
 	}
 }

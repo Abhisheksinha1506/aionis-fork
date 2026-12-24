@@ -341,7 +341,7 @@ type memoryConfig struct {
 
 type authConfig struct {
 	ClusterAPIKey    string `yaml:"cluster_api_key"`    // API key for cluster management operations
-	AllowDefaultAuth bool   `yaml:"allow_default_auth"` // Explicit opt-in for default/dev cluster API key
+	AllowDefaultAuth bool   `yaml:"allow_default_auth"` // Local development opt-in: default cluster key, no worker secret, session calls without a key
 	SignupSecret     string `yaml:"signup_secret"`      // Optional secret required for POST /control/v1/signup
 	OpenSignup       bool   `yaml:"open_signup"`        // Allow open self-serve signup when no secret is required
 	EncryptionKey    string `yaml:"encryption_key"`     // AES-256-GCM key for BYOK secrets
