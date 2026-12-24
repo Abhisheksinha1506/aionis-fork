@@ -25,13 +25,19 @@ def session(method, path, json=None, expected=200, **params):
     return call(method, SESSION + path, {**SCOPE, **params}, json, expected)
 
 
+def found_text(query):
+    """Return the text of every message and fact that a search finds. Related messages may match too."""
+    result = session("GET", "/memories/search", query=query)
+    return " ".join(item["content"] for item in result["messages"] + result["facts"])
+
+
 def assert_state(stored, searchable, not_searchable):
     messages = session("GET", "/memories/", last_n=50)["messages"]
     assert sorted(m["content"] for m in messages) == sorted(stored), messages
     for word in searchable:
-        assert session("GET", "/memories/search", query=word)["total_count"] > 0, f"{word} not searchable"
+        assert word in found_text(word), f"{word} not searchable"
     for word in not_searchable:
-        assert session("GET", "/memories/search", query=word)["total_count"] == 0, f"{word} still searchable"
+        assert word not in found_text(word), f"{word} still searchable"
     return messages
 
 

@@ -8,7 +8,7 @@ For architecture and quick-start details, see [README.md](README.md) and [docs/D
 ## Local Development Setup
 
 ### Prerequisites
-* **Go:** `1.23+` (matching `go.mod`)
+* **Go:** `1.26+` (matching `go.mod`)
 * **Python:** `3.11+`
 * **Docker & Docker Compose**
 

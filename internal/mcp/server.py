@@ -161,7 +161,7 @@ class AionisMCPServer:
         """Build a Starlette ASGI app exposing SSE/HTTP MCP endpoints with Authorization forwarding."""
         from mcp.server.sse import SseServerTransport
         from starlette.applications import Starlette
-        from starlette.responses import JSONResponse
+        from starlette.responses import JSONResponse, Response
         from starlette.routing import Mount, Route
 
         sse = SseServerTransport("/messages/")
@@ -181,6 +181,7 @@ class AionisMCPServer:
                         )
                     )
                 )
+            return Response()  # Starlette needs a response object after the client disconnects
 
         async def handle_health(request):
             return JSONResponse({"status": "healthy", "transport": "sse"})
