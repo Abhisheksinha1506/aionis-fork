@@ -37,6 +37,7 @@ common:
     host: "localhost"
     port: 5432
     database: "aionis"
+    sslmode: "disable" # "require" or "verify-full" for a managed database
     schema_name: "public"
     read_timeout: 30
     write_timeout: 30
