@@ -386,4 +386,4 @@ Aionis is a modified version of [Eion](https://github.com/eiondb/eion) by eiondb
 
 ## License
 
-Aionis is licensed under the [GNU Affero General Public License](LICENSE), version 3 or later (`AGPL-3.0-or-later`).
+Aionis is licensed under the [GNU Affero General Public License](LICENSE), version 3 only (`AGPL-3.0-only`).
