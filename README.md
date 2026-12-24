@@ -225,6 +225,7 @@ All `AIONIS_*` variables also support legacy `AIONIS_*` fallbacks.
 | `AIONIS_HTTP_PORT` | `8080` | API server port |
 | `AIONIS_DB_HOST` / `AIONIS_DB_PORT` | `localhost` / `5432` | PostgreSQL connection |
 | `AIONIS_DB_USER` / `AIONIS_DB_PASSWORD` / `AIONIS_DB_NAME` | `aionis` / `aionis_pass` / `aionis` | PostgreSQL credentials |
+| `AIONIS_DB_SSLMODE` | `disable` | `require` encrypts the connection. `verify-full` also checks the server certificate and host name. Managed databases such as Neon need one of these |
 | `AIONIS_NEO4J_URI` / `AIONIS_NEO4J_USERNAME` / `AIONIS_NEO4J_PASSWORD` | `bolt://localhost:7687` / `neo4j` / `password` | Neo4j connection |
 | `AIONIS_WORKER_URL` | `http://127.0.0.1:8091` | Persistent Python FastAPI worker URL |
 | `AIONIS_WORKER_SECRET` | `""` | Shared secret between the API server and the worker. Set the same value on both; neither starts without it unless `AIONIS_ALLOW_DEFAULT_AUTH=true` |

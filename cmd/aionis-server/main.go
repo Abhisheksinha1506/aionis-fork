@@ -24,6 +24,9 @@ func main() {
 	if err := config.ValidateAuth(); err != nil {
 		logger.Fatal("Invalid authentication configuration", zap.Error(err))
 	}
+	if err := config.ValidatePostgres(); err != nil {
+		logger.Fatal("Invalid PostgreSQL configuration", zap.Error(err))
+	}
 
 	as, err := server.NewAppState(logger)
 	if err != nil {

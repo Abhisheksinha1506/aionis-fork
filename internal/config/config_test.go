@@ -45,3 +45,21 @@ func TestConfigEnvPrecedence_AionisPrimaryAionisFallback(t *testing.T) {
 	assert.Equal(t, "worker-secret", Numa().WorkerSecret)
 	assert.Equal(t, "whsec_aionis", Billing().StripeWebhookSecret)
 }
+
+func TestPostgresSSLMode(t *testing.T) {
+	t.Setenv("AIONIS_CONFIG_FILE", filepath.Join("..", "..", "aionis.yaml.example"))
+	for mode, want := range map[string]string{"": "disable", "disable": "disable", "require": "require", "verify-full": "verify-full"} {
+		t.Setenv("AIONIS_DB_SSLMODE", mode)
+		Load()
+		require.NoError(t, ValidatePostgres(), mode)
+		assert.Contains(t, Postgres().DSN(), "?sslmode="+want)
+	}
+	assert.Contains(t, postgresConfigCommon{}.DSN(), "?sslmode=disable", "config files without sslmode keep working")
+
+	// The driver has no plaintext fallback for "prefer", so accepting it would mislead.
+	for _, mode := range []string{"prefer", "allow", "requierd", "disable&host=evil"} {
+		t.Setenv("AIONIS_DB_SSLMODE", mode)
+		Load()
+		assert.ErrorContains(t, ValidatePostgres(), "AIONIS_DB_SSLMODE", mode)
+	}
+}

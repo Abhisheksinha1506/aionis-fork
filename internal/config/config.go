@@ -113,6 +113,9 @@ func LoadFromEnv() {
 	if dbName := os.Getenv("AIONIS_DB_NAME"); dbName != "" {
 		config.Common.Postgres.Database = dbName
 	}
+	if sslMode := os.Getenv("AIONIS_DB_SSLMODE"); sslMode != "" {
+		config.Common.Postgres.SSLMode = sslMode
+	}
 
 	if redisHost := os.Getenv("AIONIS_REDIS_HOST"); redisHost != "" {
 		config.Common.Redis.Host = redisHost
@@ -292,20 +295,27 @@ type postgresConfigCommon struct {
 	Host               string `yaml:"host"`
 	Port               int    `yaml:"port"`
 	Database           string `yaml:"database"`
+	SSLMode            string `yaml:"sslmode"` // disable (default), require or verify-full
 	SchemaName         string `yaml:"schema_name"`
 	ReadTimeout        int    `yaml:"read_timeout"`
 	WriteTimeout       int    `yaml:"write_timeout"`
 	MaxOpenConnections int    `yaml:"max_open_connections"`
 }
 
+// DSN returns the PostgreSQL connection URL. An empty SSLMode means "disable".
 func (c postgresConfigCommon) DSN() string {
+	sslMode := c.SSLMode
+	if sslMode == "" {
+		sslMode = "disable"
+	}
 	return fmt.Sprintf(
-		"postgres://%s:%s@%s:%d/%s?sslmode=disable",
+		"postgres://%s:%s@%s:%d/%s?sslmode=%s",
 		url.QueryEscape(c.User),
 		url.QueryEscape(c.Password),
 		c.Host,
 		c.Port,
 		url.QueryEscape(c.Database),
+		url.QueryEscape(sslMode),
 	)
 }
 
@@ -421,6 +431,17 @@ func ValidateAuth() error {
 	return ValidateAuthConfig(_loaded)
 }
 
+// ValidatePostgres validates the loaded PostgreSQL configuration. It rejects "prefer" and "allow",
+// because the driver would require SSL for them instead of falling back to plaintext.
+func ValidatePostgres() error {
+	switch mode := Postgres().SSLMode; mode {
+	case "", "disable", "require", "verify-full":
+		return nil
+	default:
+		return fmt.Errorf("invalid postgres sslmode %q: set AIONIS_DB_SSLMODE (or postgres.sslmode) to disable, require or verify-full", mode)
+	}
+}
+
 // ValidateAuthConfig rejects empty or default cluster API keys and an empty worker secret unless
 // AllowDefaultAuth is explicitly enabled.
 func ValidateAuthConfig(cfg *Config) error {
@@ -516,6 +537,9 @@ func ApplyEnvOverrides() {
 	}
 	if dbName := getEnvWithFallback("DB_NAME"); dbName != "" {
 		_loaded.Common.Postgres.Database = dbName
+	}
+	if sslMode := getEnvWithFallback("DB_SSLMODE"); sslMode != "" {
+		_loaded.Common.Postgres.SSLMode = sslMode
 	}
 
 	if redisHost := getEnvWithFallback("REDIS_HOST"); redisHost != "" {
