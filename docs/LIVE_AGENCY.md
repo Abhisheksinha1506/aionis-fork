@@ -16,13 +16,13 @@ Each agent reads and appends to the same session-scoped memory and Neo4j knowled
 * **Session Types (`/cluster/v1/session-types/`):** Bind allowed `agent_group_ids` to a session template. `AccessControlMiddleware` verifies group membership and HTTP method permissions on every `/sessions/v1/:sessionId/*` request.
 
 ### 3. External Guest Agents via Remote MCP
-External agents connect to the **Aionis MCP Gateway** (`https://api.aionis.dev/mcp` or `http://localhost:8092/sse`) using a scoped `aionis_live_...` API key:
+External agents connect to the **Aionis MCP Gateway** (`https://api.example.com/mcp` or `http://localhost:8092/sse`) using a scoped `aionis_live_...` API key. Replace `api.example.com` with your own domain:
 
 ```json
 {
   "mcpServers": {
     "aionis": {
-      "url": "https://api.aionis.dev/mcp",
+      "url": "https://api.example.com/mcp",
       "headers": {
         "Authorization": "Bearer aionis_live_YOUR_KEY"
       }

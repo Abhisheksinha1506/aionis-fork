@@ -1,12 +1,14 @@
 # Production Deployment Guide (Linux VPS / Cloud VM)
 
-This guide deploys **Aionis** behind **Caddy** with automatic Let's Encrypt TLS (`https://api.aionis.dev`), zero exposed internal ports (`8080`, `8091`, `8092`, `5432`, `7687` remain strictly on `aionis_network`), and flexible database selection (bundled `pgvector` + `neo4j` or managed Neon/Supabase + Neo4j AuraDB).
+This guide deploys **Aionis** behind **Caddy** with automatic Let's Encrypt TLS (`https://api.example.com`), zero exposed internal ports (`8080`, `8091`, `8092`, `5432`, `7687` remain strictly on `aionis_network`), and flexible database selection (bundled `pgvector` + `neo4j` or managed Neon/Supabase + Neo4j AuraDB).
+
+Replace `api.example.com` with your own domain in every command below.
 
 ---
 
 ## 1. DNS & Firewall Setup
 
-1. Point an `A` (and optional `AAAA`) record for `api.aionis.dev` to your VPS public IP.
+1. Point an `A` (and optional `AAAA`) record for `api.example.com` to your VPS public IP.
 2. Open only ports `22` (SSH), `80` (ACME HTTP-01 + redirect), and `443` (HTTPS/HTTP3) on your firewall:
    ```bash
    sudo ufw allow 22/tcp
@@ -31,6 +33,11 @@ openssl rand -hex 32  # AIONIS_WORKER_SECRET (shared by aionis-server and the wo
 ```
 
 `AIONIS_WORKER_SECRET` is required. When upgrading an existing deployment, add it to `.env.prod` before restarting, or the stack will not start.
+
+Set these two values as well. Their defaults do not point to your deployment:
+
+- `AIONIS_DOMAIN`: your API domain, for example `api.example.com`. Caddy requests the TLS certificate for it.
+- `GITHUB_REPOSITORY_OWNER`: the lowercase GitHub account whose images you pull from `ghcr.io`, for example `abhisheksinha1506`.
 
 Edit `.env.prod` with your generated secrets, webhook secrets (`AIONIS_STRIPE_WEBHOOK_SECRET`, `AIONIS_RAZORPAY_WEBHOOK_SECRET`), and database credentials.
 
@@ -98,15 +105,15 @@ Check these changes before upgrading:
 
 ```bash
 # 1. API Health
-curl -fsS https://api.aionis.dev/health
+curl -fsS https://api.example.com/health
 
 # 2. Self-Serve Signup (with AIONIS_SIGNUP_SECRET if AIONIS_OPEN_SIGNUP=false)
-curl -fsS -X POST https://api.aionis.dev/control/v1/signup \
+curl -fsS -X POST https://api.example.com/control/v1/signup \
   -H "Content-Type: application/json" \
   -H "X-Signup-Secret: $AIONIS_SIGNUP_SECRET" \
-  -d '{"name":"Prod Test Org","owner_email":"ops@aionis.dev"}'
+  -d '{"name":"Prod Test Org","owner_email":"ops@example.com"}'
 
 # 3. Remote MCP Gateway Health / SSE Stream
-curl -iN https://api.aionis.dev/mcp \
+curl -iN https://api.example.com/mcp \
   -H "Authorization: Bearer aionis_live_YOUR_KEY"
 ```
