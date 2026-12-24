@@ -86,11 +86,13 @@ func NewAppState(logger *zap.Logger) (*AppState, error) {
 		PythonPath:           ".venv/bin/python",
 		KnowledgeServicePath: "internal/knowledge/python/knowledge_service.py",
 		WorkerURL:            numaConfig.WorkerURL,
+		WorkerSecret:         numaConfig.WorkerSecret,
 		EmbeddingConfig: numa.EmbeddingServiceConfig{
-			Provider:  "local",
-			Dimension: 384,
-			Model:     "all-MiniLM-L6-v2",
-			BaseURL:   numaConfig.WorkerURL,
+			Provider:     "local",
+			Dimension:    384,
+			Model:        "all-MiniLM-L6-v2",
+			BaseURL:      numaConfig.WorkerURL,
+			WorkerSecret: numaConfig.WorkerSecret,
 		},
 		TokenCounterType: "simple",
 	}

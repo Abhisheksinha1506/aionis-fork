@@ -151,7 +151,8 @@ func (s *OpenAIEmbeddingService) GenerateEmbeddings(ctx context.Context, texts [
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("OpenAI API error (status %d): %s", resp.StatusCode, string(body))
+		// Omit the body: it can echo the input text or part of the API key.
+		return nil, fmt.Errorf("OpenAI API error (status %d)", resp.StatusCode)
 	}
 
 	var response OpenAIEmbeddingResponse
@@ -263,6 +264,8 @@ type EmbeddingServiceConfig struct {
 	Model     string `json:"model" yaml:"model"`         // Model name
 	Dimension int    `json:"dimension" yaml:"dimension"` // Embedding dimension
 	BaseURL   string `json:"base_url" yaml:"base_url"`   // Custom API base URL
+	// WorkerSecret authenticates requests to the Python worker (local provider only)
+	WorkerSecret string `json:"-" yaml:"worker_secret"`
 }
 
 // SentenceTransformersEmbeddingService calls the persistent Python worker's /embed endpoint.
@@ -270,11 +273,12 @@ type SentenceTransformersEmbeddingService struct {
 	dimension  int
 	modelName  string
 	workerURL  string
+	secret     string
 	httpClient *http.Client
 }
 
 // NewSentenceTransformersEmbeddingService creates an embedding service backed by the persistent worker.
-func NewSentenceTransformersEmbeddingService(workerURL string) *SentenceTransformersEmbeddingService {
+func NewSentenceTransformersEmbeddingService(workerURL, workerSecret string) *SentenceTransformersEmbeddingService {
 	if workerURL == "" {
 		workerURL = os.Getenv("AIONIS_WORKER_URL")
 	}
@@ -293,6 +297,7 @@ func NewSentenceTransformersEmbeddingService(workerURL string) *SentenceTransfor
 		dimension: 384, // all-MiniLM-L6-v2 dimension
 		modelName: "all-MiniLM-L6-v2",
 		workerURL: strings.TrimRight(workerURL, "/"),
+		secret:    workerSecret,
 		httpClient: &http.Client{
 			Timeout:   30 * time.Second,
 			Transport: transport,
@@ -339,6 +344,9 @@ func (s *SentenceTransformersEmbeddingService) GenerateEmbeddings(ctx context.Co
 		return nil, fmt.Errorf("failed to create embedding request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if s.secret != "" {
+		req.Header.Set("Authorization", "Bearer "+s.secret)
+	}
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
@@ -352,7 +360,8 @@ func (s *SentenceTransformersEmbeddingService) GenerateEmbeddings(ctx context.Co
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("embedding worker error (status %d): %s", resp.StatusCode, strings.TrimSpace(string(output)))
+		// Omit the body: validation errors echo the input text.
+		return nil, fmt.Errorf("embedding worker error (status %d)", resp.StatusCode)
 	}
 
 	// Parse response
@@ -401,7 +410,7 @@ func NewEmbeddingService(config EmbeddingServiceConfig) (EmbeddingService, error
 		}
 		return service, nil
 	case "sentence-transformers", "local":
-		service := NewSentenceTransformersEmbeddingService(config.BaseURL)
+		service := NewSentenceTransformersEmbeddingService(config.BaseURL, config.WorkerSecret)
 		if config.Model != "" {
 			service.modelName = config.Model
 		}

@@ -62,6 +62,7 @@ common:
     openai_api_key: ""
     embedding_model: "all-MiniLM-L6-v2"
     worker_url: "http://127.0.0.1:8091"          # Persistent FastAPI worker (AIONIS_WORKER_URL)
+    worker_secret: ""                            # Shared with the worker (AIONIS_WORKER_SECRET); required unless allow_default_auth
     neo4j:
       uri: "bolt://localhost:7687"
       username: "neo4j"

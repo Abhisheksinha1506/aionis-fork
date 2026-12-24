@@ -74,7 +74,12 @@ func (m *mockMemoryService) SearchMemory(ctx context.Context, query *memory.Memo
 	return &memory.MemorySearchResult{TotalCount: 0}, nil
 }
 func (m *mockMemoryService) GetMessages(ctx context.Context, sessionID, agentID string, lastNMessages int, beforeUUID uuid.UUID) ([]memory.Message, error) {
-	return nil, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.getMemRes != nil {
+		return m.getMemRes.Messages, m.getMemErr
+	}
+	return nil, m.getMemErr
 }
 func (m *mockMemoryService) GetMessageList(ctx context.Context, sessionID, agentID string, pageNumber, pageSize int) (*memory.MessageListResponse, error) {
 	return &memory.MessageListResponse{}, nil
@@ -316,7 +321,10 @@ func TestValidateAuthConfig(t *testing.T) {
 
 	cfg.Common.Auth.AllowDefaultAuth = false
 	cfg.Common.Auth.ClusterAPIKey = "custom-strong-cluster-key"
-	assert.NoError(t, config.ValidateAuthConfig(cfg), "custom key should pass")
+	assert.ErrorContains(t, config.ValidateAuthConfig(cfg), "worker_secret", "missing worker secret must fail")
+
+	cfg.Common.Numa.WorkerSecret = "custom-strong-worker-secret"
+	assert.NoError(t, config.ValidateAuthConfig(cfg), "custom key and worker secret should pass")
 }
 
 func TestNewHTTPServerTimeoutsAndCORS(t *testing.T) {

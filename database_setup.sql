@@ -27,13 +27,6 @@ CREATE TABLE IF NOT EXISTS billing_webhook_events (
     processed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE IF NOT EXISTS project_settings (
-    project_id UUID PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
-    openai_api_key_encrypted TEXT NULL,
-    embedding_model VARCHAR(100) NULL,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
 CREATE TABLE IF NOT EXISTS projects (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -42,6 +35,13 @@ CREATE TABLE IF NOT EXISTS projects (
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (org_id, slug)
+);
+
+CREATE TABLE IF NOT EXISTS project_settings (
+    project_id UUID PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    openai_api_key_encrypted TEXT NULL,
+    embedding_model VARCHAR(100) NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS project_api_keys (

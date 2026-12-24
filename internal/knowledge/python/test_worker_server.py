@@ -1,13 +1,27 @@
+import os
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
 
 from internal.knowledge.python import worker_server
 
 
+SECRET = "test-worker-secret"
+AUTH_VARS = ("AIONIS_WORKER_SECRET", "AIONIS_ALLOW_DEFAULT_AUTH", "AIONIS_DEV_MODE")
+
+
+def auth_env(**overrides):
+    """Replace every worker authentication variable, clearing the ones not given."""
+    return patch.dict(os.environ, {**dict.fromkeys(AUTH_VARS, ""), **overrides})
+
+
 class TestWorkerServer(unittest.TestCase):
     def setUp(self):
+        env = auth_env(AIONIS_WORKER_SECRET=SECRET)
+        env.start()
+        self.addCleanup(env.stop)
+
         self.orig_emb = worker_server.state.embedding_service
         self.orig_kg = worker_server.state.knowledge_service
         self.orig_ready = worker_server.state.neo4j_ready
@@ -29,13 +43,16 @@ class TestWorkerServer(unittest.TestCase):
         mock_kg.search = AsyncMock(return_value={"results": [], "count": 0})
         mock_kg.get_episodes = AsyncMock(return_value={"episodes": [], "count": 0})
 
+        mock_kg.delete_messages = AsyncMock(return_value={"episodes": [["m1"]], "indexed_message_uuids": []})
+
+        self.mock_kg = mock_kg
         worker_server.state.embedding_service = mock_emb
         worker_server.state.knowledge_service = mock_kg
         worker_server.state.neo4j_ready = True
         worker_server.state.neo4j_error = None
 
         # Use TestClient without triggering lifespan (which connects to real Neo4j)
-        self.client = TestClient(worker_server.app)
+        self.client = TestClient(worker_server.app, headers={"Authorization": f"Bearer {SECRET}"})
 
     def tearDown(self):
         worker_server.state.embedding_service = self.orig_emb
@@ -67,6 +84,51 @@ class TestWorkerServer(unittest.TestCase):
         eps_resp = self.client.post("/knowledge/episodes", json={"group_ids": ["proj:sess"], "last_n": 5})
         self.assertEqual(eps_resp.status_code, 200)
         self.assertEqual(eps_resp.json()["count"], 0)
+
+    def test_delete_messages_route(self):
+        body = {"group_id": "proj:sess", "agent_id": "a1", "message_uuids": ["m1"], "source_description": "src"}
+        resp = self.client.post("/knowledge/delete-messages", json=body)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["episodes"], [["m1"]])
+        self.mock_kg.delete_messages.assert_awaited_once_with(**body)
+
+        for missing in ("group_id", "agent_id", "message_uuids"):
+            bad = {**body, missing: [] if missing == "message_uuids" else ""}
+            self.assertEqual(self.client.post("/knowledge/delete-messages", json=bad).status_code, 422)
+
+    def test_every_route_except_health_requires_the_secret(self):
+        paths = [r.path for r in worker_server.app.routes if r.path != "/health"]
+        self.assertIn("/knowledge/delete-messages", paths)
+        for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": SECRET}, {"Authorization": "Bearer "}):
+            client = TestClient(worker_server.app, headers=headers)
+            self.assertEqual(client.get("/health").status_code, 200)
+            for path in paths:
+                with self.subTest(path=path, headers=headers):
+                    self.assertEqual(client.post(path, json={}).status_code, 401)
+        self.mock_kg.delete_messages.assert_not_awaited()
+
+    def test_host_header_cannot_disguise_a_route_as_health(self):
+        for host in ("x/health?", "x/health#", "x/health"):
+            for route in worker_server.app.routes:
+                if route.path == "/health":
+                    continue
+                with self.subTest(host=host, path=route.path):
+                    client = TestClient(worker_server.app, headers={"Host": host})
+                    self.assertEqual(client.post(route.path, json={}).status_code, 401)
+
+    def test_missing_secret_is_refused_unless_opted_in(self):
+        client = TestClient(worker_server.app)
+        body = {"query": "x"}
+        with auth_env():
+            self.assertEqual(client.post("/knowledge/search", json=body).status_code, 401)
+            with self.assertRaisesRegex(RuntimeError, "AIONIS_WORKER_SECRET"):
+                with TestClient(worker_server.app):
+                    pass
+        for name in ("AIONIS_ALLOW_DEFAULT_AUTH", "AIONIS_DEV_MODE"):
+            with self.subTest(name=name), auth_env(**{name: "true"}):
+                self.assertEqual(client.post("/knowledge/search", json=body).status_code, 200)
+        with auth_env(AIONIS_WORKER_SECRET=SECRET, AIONIS_DEV_MODE="true"):
+            self.assertEqual(client.post("/knowledge/search", json=body).status_code, 401)
 
 
 if __name__ == "__main__":

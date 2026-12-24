@@ -37,9 +37,11 @@ func TestConfigEnvPrecedence_AionisPrimaryAionisFallback(t *testing.T) {
 	// 2. AIONIS_* overrides AIONIS_* when both are set
 	t.Setenv("AIONIS_CLUSTER_API_KEY", "aionis-cluster-key")
 	t.Setenv("AIONIS_WORKER_URL", "http://aionis-worker:8091")
+	t.Setenv("AIONIS_WORKER_SECRET", "worker-secret")
 	t.Setenv("AIONIS_STRIPE_WEBHOOK_SECRET", "whsec_aionis")
 	Load()
 	assert.Equal(t, "aionis-cluster-key", Auth().ClusterAPIKey)
 	assert.Equal(t, "http://aionis-worker:8091", Numa().WorkerURL)
+	assert.Equal(t, "worker-secret", Numa().WorkerSecret)
 	assert.Equal(t, "whsec_aionis", Billing().StripeWebhookSecret)
 }

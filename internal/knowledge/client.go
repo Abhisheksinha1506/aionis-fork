@@ -19,11 +19,12 @@ const defaultWorkerURL = "http://127.0.0.1:8091"
 
 // KnowledgeClient calls the persistent Python knowledge worker over HTTP.
 type KnowledgeClient struct {
-	workerURL   string
-	httpClient  *http.Client
-	logger      *zap.Logger
-	mu          sync.Mutex
-	initialized bool
+	workerURL    string
+	workerSecret string
+	httpClient   *http.Client
+	logger       *zap.Logger
+	mu           sync.Mutex
+	initialized  bool
 }
 
 // KnowledgeEpisodeResult represents the result from adding an episode.
@@ -34,6 +35,21 @@ type KnowledgeEpisodeResult struct {
 	EdgesCreated int      `json:"edges_created"`
 	NodeUUIDs    []string `json:"node_uuids"`
 	EdgeUUIDs    []string `json:"edge_uuids"`
+}
+
+// KnowledgeDeleteRequest selects the graph data to remove for one agent within one tenant-scoped group.
+type KnowledgeDeleteRequest struct {
+	GroupID      string   `json:"group_id"`
+	AgentID      string   `json:"agent_id"`
+	MessageUUIDs []string `json:"message_uuids"`
+	// SourceDescription identifies the agent's episodes stored without message UUIDs; all of them are removed.
+	SourceDescription string `json:"source_description"`
+}
+
+// KnowledgeDeleteResult reports what DeleteMessages removed and what is left for the agent.
+type KnowledgeDeleteResult struct {
+	Episodes            [][]string `json:"episodes"`              // message UUIDs held by each removed episode
+	IndexedMessageUUIDs []string   `json:"indexed_message_uuids"` // message UUIDs the graph still holds
 }
 
 // KnowledgeSearchResult represents search results.
@@ -89,7 +105,8 @@ func newPooledHTTPClient(timeout time.Duration) *http.Client {
 }
 
 // NewHTTPKnowledgeClient creates a KnowledgeClient backed by the persistent worker HTTP service.
-func NewHTTPKnowledgeClient(workerURL string, timeout time.Duration, logger *zap.Logger) *KnowledgeClient {
+// workerSecret authenticates requests to the worker; it may be empty only when the worker allows it.
+func NewHTTPKnowledgeClient(workerURL, workerSecret string, timeout time.Duration, logger *zap.Logger) *KnowledgeClient {
 	if workerURL == "" {
 		workerURL = os.Getenv("AIONIS_WORKER_URL")
 	}
@@ -103,15 +120,16 @@ func NewHTTPKnowledgeClient(workerURL string, timeout time.Duration, logger *zap
 		logger = zap.NewNop()
 	}
 	return &KnowledgeClient{
-		workerURL:  strings.TrimRight(workerURL, "/"),
-		httpClient: newPooledHTTPClient(timeout),
-		logger:     logger,
+		workerURL:    strings.TrimRight(workerURL, "/"),
+		workerSecret: workerSecret,
+		httpClient:   newPooledHTTPClient(timeout),
+		logger:       logger,
 	}
 }
 
 // NewKnowledgeClient creates a new knowledge graph client using the configured worker URL.
 func NewKnowledgeClient(pythonPath, servicePath, neo4jURI, neo4jUser, neo4jPassword, openaiAPIKey string, logger *zap.Logger) *KnowledgeClient {
-	return NewHTTPKnowledgeClient("", 30*time.Second, logger)
+	return NewHTTPKnowledgeClient("", os.Getenv("AIONIS_WORKER_SECRET"), 30*time.Second, logger)
 }
 
 // Initialize verifies that the persistent Python worker is reachable and healthy.
@@ -141,7 +159,8 @@ func (g *KnowledgeClient) IsInitialized() bool {
 }
 
 // AddEpisode adds an episode to the knowledge graph via the worker HTTP API.
-func (g *KnowledgeClient) AddEpisode(ctx context.Context, name, content, sourceDescription, groupID, episodeType string) (*KnowledgeEpisodeResult, error) {
+// agentID and messageUUIDs link the episode to its source messages so DeleteMessages can find it.
+func (g *KnowledgeClient) AddEpisode(ctx context.Context, name, content, sourceDescription, groupID, episodeType, agentID string, messageUUIDs []string) (*KnowledgeEpisodeResult, error) {
 	if !g.IsInitialized() {
 		return nil, fmt.Errorf("knowledge extraction client not initialized")
 	}
@@ -151,17 +170,21 @@ func (g *KnowledgeClient) AddEpisode(ctx context.Context, name, content, sourceD
 	}
 
 	reqBody := struct {
-		Name              string `json:"name"`
-		Content           string `json:"content"`
-		SourceDescription string `json:"source_description"`
-		GroupID           string `json:"group_id"`
-		EpisodeType       string `json:"episode_type"`
+		Name              string   `json:"name"`
+		Content           string   `json:"content"`
+		SourceDescription string   `json:"source_description"`
+		GroupID           string   `json:"group_id"`
+		EpisodeType       string   `json:"episode_type"`
+		AgentID           string   `json:"agent_id"`
+		MessageUUIDs      []string `json:"message_uuids"`
 	}{
 		Name:              name,
 		Content:           content,
 		SourceDescription: sourceDescription,
 		GroupID:           groupID,
 		EpisodeType:       episodeType,
+		AgentID:           agentID,
+		MessageUUIDs:      messageUUIDs,
 	}
 
 	var result KnowledgeEpisodeResult
@@ -174,6 +197,20 @@ func (g *KnowledgeClient) AddEpisode(ctx context.Context, name, content, sourceD
 		zap.Int("nodesCreated", result.NodesCreated),
 		zap.Int("edgesCreated", result.EdgesCreated))
 
+	return &result, nil
+}
+
+// DeleteMessages removes every episode, entity, and relationship derived from the given messages.
+// The result lists the removed episodes, which may also have held messages that were not deleted.
+func (g *KnowledgeClient) DeleteMessages(ctx context.Context, req KnowledgeDeleteRequest) (*KnowledgeDeleteResult, error) {
+	if !g.IsInitialized() {
+		return nil, fmt.Errorf("knowledge client not initialized")
+	}
+
+	var result KnowledgeDeleteResult
+	if err := g.postJSON(ctx, "/knowledge/delete-messages", req, &result); err != nil {
+		return nil, fmt.Errorf("failed to delete messages from knowledge graph: %w", err)
+	}
 	return &result, nil
 }
 
@@ -285,6 +322,9 @@ func (g *KnowledgeClient) postJSON(ctx context.Context, path string, payload int
 		return fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if g.workerSecret != "" {
+		req.Header.Set("Authorization", "Bearer "+g.workerSecret)
+	}
 
 	resp, err := g.httpClient.Do(req)
 	if err != nil {
