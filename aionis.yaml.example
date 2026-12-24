@@ -28,8 +28,8 @@ common:
   billing:
     stripe_webhook_secret: ""
     razorpay_webhook_secret: ""
-    checkout_url: "https://checkout.aionis.dev"
-    portal_url: "https://portal.aionis.dev"
+    checkout_url: "https://checkout.example.com"
+    portal_url: "https://portal.example.com"
 
   postgres:
     user: "aionis"
