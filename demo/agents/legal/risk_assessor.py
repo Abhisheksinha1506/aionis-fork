@@ -145,34 +145,12 @@ class RiskAssessor(AgenticAgent):
         Processes real Aionis API responses.
         """
         
-        memory_data = context.get("memory", {})
-        search_results = context.get("search_results", {})
-        
-        # Extract contract analysis from memory
-        contract_analysis_parts = []
-        
-        if memory_data.get("messages"):
-            for message in memory_data["messages"]:
-                content = message.get("content", "")
-                metadata = message.get("metadata", {})
-                
-                # Look for contract analysis content
-                if any(term in content.lower() for term in ["contract", "analysis", "terms", "clauses"]):
-                    contract_analysis_parts.append(content)
-                
-                # Look for handoff messages with analysis
-                if metadata.get("handoff") and "findings" in content.lower():
-                    contract_analysis_parts.append(content)
-        
-        # Extract relevant search results
-        for term, results in search_results.items():
-            if results.get("messages"):
-                for result_msg in results["messages"]:
-                    content = result_msg.get("content", "")
-                    if "analysis" in content.lower() or "contract" in content.lower():
-                        contract_analysis_parts.append(f"Search result for '{term}': {content}")
+        contract_analysis_parts = [
+            message["content"] for message in self.session_messages(context)
+            if message["agent_id"] != self.agent_id
+        ]
         
         if contract_analysis_parts:
             return "\n\n".join(contract_analysis_parts)
         else:
-            return "No contract analysis found in session context. Unable to perform risk assessment without contract analysis data." 
+            return "No contract analysis found in session context. Unable to perform risk assessment without contract analysis data."
