@@ -14,7 +14,7 @@
 **Please do NOT open public GitHub issues for security vulnerabilities.**
 
 Report vulnerabilities privately using one of the following channels:
-* **GitHub Private Vulnerability Reporting:** https://github.com/aionis-ai/aionis/security/advisories/new
+* **GitHub Private Vulnerability Reporting:** https://github.com/Abhisheksinha1506/aionis-fork/security/advisories/new
 * **Email:** `security@aionis.dev`
 
 Please include:
