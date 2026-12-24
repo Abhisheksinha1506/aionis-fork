@@ -240,6 +240,9 @@ jobs:
           AIONIS_API_KEY="$API_KEY" python3 .github/scripts/e2e_delete_memory.py
           python3 .github/scripts/e2e_tenant_isolation.py
           python3 .github/scripts/e2e_search.py
+          # The demo has its own requirements, so it gets its own environment.
+          python -m venv "$RUNNER_TEMP/demo" && "$RUNNER_TEMP/demo/bin/pip" install -q -r demo/requirements.txt
+          "$RUNNER_TEMP/demo/bin/python" .github/scripts/e2e_demo.py
 
           AIONIS_BASE_URL=http://127.0.0.1:8080 python -m internal.mcp.server --transport sse --host 127.0.0.1 --port 8092 &
           MCP_PID=$!

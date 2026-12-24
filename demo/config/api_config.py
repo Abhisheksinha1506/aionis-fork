@@ -1,35 +1,27 @@
-"""
-API Configuration for Aionis Demo - Updated for New SDK
-"""
+"""Demo settings, read from environment variables."""
 
 import os
-from typing import Dict, Any
+from typing import Dict
+
 from dotenv import load_dotenv
 
-# Load environment variables from .env file
 load_dotenv()
 
+
 class APIConfig:
-    """Simplified API configuration for new SDK"""
-    
+    """Server, API key and Claude settings for the demo."""
+
     def __init__(self):
-        # Aionis Server Configuration
-        self.aionis_base_url = os.getenv("AIONIS_BASE_URL", "http://localhost:8080")
-        
-        # Claude API Configuration  
-        self.claude_api_key = os.getenv("ANTHROPIC_API_KEY")
-        if not self.claude_api_key:
-            print("❌ ANTHROPIC_API_KEY environment variable is required!")
-            print("   Add it to your .env file or export it:")
-            print("   export ANTHROPIC_API_KEY=your_key_here")
-            raise ValueError("ANTHROPIC_API_KEY environment variable is required")
-        
-        # External API Keys (for financial demo)
-        self.alpha_vantage_key = os.getenv("ALPHA_VANTAGE_API_KEY")
-        self.yahoo_finance_enabled = True  # yfinance doesn't need API key
-        
-        # Demo Configuration
+        self.aionis_base_url = os.getenv("AIONIS_BASE_URL", "http://localhost:8080").rstrip("/")
+        # Project API key with the session:rw and cluster:admin scopes. The key from signup has both.
+        self.aionis_api_key = os.getenv("AIONIS_API_KEY", "")
+        self.claude_model = os.getenv("DEMO_CLAUDE_MODEL", "claude-opus-5-6")
         self.verbose_logging = os.getenv("DEMO_VERBOSE", "true").lower() == "true"
 
+    def aionis_headers(self) -> Dict[str, str]:
+        """Headers for calls to the Aionis server."""
+        return {"Authorization": f"Bearer {self.aionis_api_key}"} if self.aionis_api_key else {}
+
+
 # Global config instance
-api_config = APIConfig() 
+api_config = APIConfig()

@@ -191,25 +191,8 @@ class ContractParser(AgenticAgent):
         Simplified for demo but processes real Aionis data.
         """
         
-        memory_data = context.get("memory", {})
-        search_results = context.get("search_results", {})
+        messages = self.session_messages(context)
+        if not messages:
+            return "No context available from session"
         
-        summary_parts = []
-        
-        # Process memory data
-        if memory_data.get("messages"):
-            messages = memory_data["messages"]
-            summary_parts.append(f"Session contains {len(messages)} interactions")
-            
-            # Extract key content
-            agent_messages = [msg for msg in messages if msg.get("metadata", {}).get("handoff")]
-            if agent_messages:
-                summary_parts.append(f"Found {len(agent_messages)} agent handoffs")
-        
-        # Process search results
-        if search_results:
-            for term, results in search_results.items():
-                if results.get("messages"):
-                    summary_parts.append(f"Search for '{term}': {len(results['messages'])} relevant messages")
-        
-        return "\n".join(summary_parts) if summary_parts else "No context available from session" 
+        return "\n\n".join(f"[{message['agent_id']}]\n{message['content']}" for message in messages)
