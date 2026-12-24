@@ -295,7 +295,7 @@ jobs:
             ghcr.io/${{ steps.repo.outputs.owner }}/aionis-server:latest
             ghcr.io/${{ steps.repo.outputs.owner }}/aionis-server:sha-${{ github.sha }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=max,ignore-error=true
 
       - name: Build and push worker image
         uses: docker/build-push-action@v6
@@ -307,7 +307,7 @@ jobs:
             ghcr.io/${{ steps.repo.outputs.owner }}/aionis-worker:latest
             ghcr.io/${{ steps.repo.outputs.owner }}/aionis-worker:sha-${{ github.sha }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=max,ignore-error=true
 
       - name: Build and push mcp-gateway image
         uses: docker/build-push-action@v6
@@ -319,4 +319,4 @@ jobs:
             ghcr.io/${{ steps.repo.outputs.owner }}/aionis-mcp-gateway:latest
             ghcr.io/${{ steps.repo.outputs.owner }}/aionis-mcp-gateway:sha-${{ github.sha }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=max,ignore-error=true
