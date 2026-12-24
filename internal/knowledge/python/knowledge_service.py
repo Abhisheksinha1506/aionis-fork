@@ -12,8 +12,8 @@ import json
 import logging
 import traceback
 import uuid
-import numpy as np
 import re
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional, Type, Tuple
 from pathlib import Path
@@ -30,19 +30,66 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+# Capitalized words that start sentences but do not name anything.
+NON_ENTITY_WORDS = frozenset(
+    "a an and are as at be but by can could did do does for from had has have he her his how i if in is it its my "
+    "no not of on or our please she should so that the their then there these they this those to was we were what "
+    "when where which who why will with would yes you your".split()
+)
+
+# Speaker labels that the API server puts before each message.
+SPEAKER_LABEL = re.compile(r"^(?:user|assistant|system|tool|developer|human|ai):[ \t]*", re.IGNORECASE | re.MULTILINE)
+
+# Bounds on the work done for one episode or query. All tenants share this worker.
+MAX_EXTRACTION_CHARS = 20_000
+MAX_ENTITIES = 20
+MAX_RELATIONSHIPS = 15
+MAX_SEARCH_TERMS = 32
+
+SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
+
+PROPER_NOUN = re.compile(r"\b[A-Z][\w'&-]*(?:[ \t]+[A-Z][\w'&-]*)*")
+
+# Tried in order: a match that overlaps an earlier one is skipped. Repeats that can restart at every
+# word are bounded, so that a long run such as "a.a.a.a" is not scanned again from each position.
+ENTITY_PATTERNS = [
+    re.compile(r"\b[\w.+-]{1,64}@\w[\w-]*(?:\.\w[\w-]*)+"),  # Email addresses
+    re.compile(r"\b(?:https?://)?(?:[\w-]{1,63}\.){1,8}[A-Za-z]{2,}\b(?:/[^\s,;]*)?"),  # URLs and domains
+    re.compile(r"\b\d{4}-\d{2}-\d{2}\b"),  # Dates
+    re.compile(r"(?<!\w)\$\d+(?:,\d{3})*(?:\.\d{2})?\b"),  # Money
+    PROPER_NOUN,
+    re.compile(
+        r"\b(?:user|customer|person|company|organization|system|product|service|team|project|document|file|report"
+        r"|task|issue|bug|feature|requirement)\b",
+        re.IGNORECASE,
+    ),
+]
+
+
+def find_entities(text: str) -> List[Tuple[int, int, str]]:
+    """Return (start, end, name) for each entity mention in text, in order of appearance."""
+    found: List[Tuple[int, int, str]] = []
+    covered = bytearray(len(text))  # 1 for each character inside an earlier match
+    for pattern in ENTITY_PATTERNS:
+        for match in pattern.finditer(text):
+            start, end = match.span()
+            if pattern is PROPER_NOUN:
+                words = list(re.finditer(r"\S+", match.group()))
+                while words and words[0].group().lower() in NON_ENTITY_WORDS:
+                    words.pop(0)
+                if not words:
+                    continue
+                start += words[0].start()
+            if end - start > 1 and not any(covered[start:end]):
+                covered[start:end] = b"\x01" * (end - start)
+                found.append((start, end, re.sub(r"\s+", " ", text[start:end])))
+    return sorted(found)
+
+
 class InHouseLLMClient:
     """In-house LLM client that performs knowledge extraction without external APIs"""
     
     def __init__(self):
-        self.entity_patterns = [
-            r'\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b',  # Proper nouns
-            r'\b(?:user|customer|person|company|organization|system|product|service|team|project|document|file|report|task|issue|bug|feature|requirement)\b',
-            r'\b\w+@\w+\.\w+\b',  # Email addresses
-            r'\b(?:https?://)?(?:www\.)?[\w\.-]+\.\w+\b',  # URLs/domains
-            r'\b\d{4}-\d{2}-\d{2}\b',  # Dates
-            r'\b\$\d+(?:,\d{3})*(?:\.\d{2})?\b',  # Money
-        ]
-        
         self.relationship_indicators = [
             "works for", "manages", "reports to", "created", "owns", "uses", "depends on",
             "is part of", "contains", "relates to", "associated with", "connected to",
@@ -70,78 +117,46 @@ class InHouseLLMClient:
         return {"content": f"Processed {len(combined_text)} characters"}
     
     async def _extract_entities(self, text: str) -> Dict[str, Any]:
-        """Extract entities from text using pattern matching and NLP"""
-        entities = []
-        seen_entities = set()
+        """Extract up to MAX_ENTITIES distinct entities, ignoring case when comparing names"""
+        entities = {}
+        for _, _, name in find_entities(text):
+            if len(entities) == MAX_ENTITIES:
+                break
+            if name.lower() not in entities:
+                entities[name.lower()] = {
+                    "name": name,
+                    "entity_type_id": self._classify_entity(name, text),
+                    "summary": self._generate_entity_summary(name, text)
+                }
         
-        # Extract using patterns
-        for pattern in self.entity_patterns:
-            matches = re.finditer(pattern, text, re.IGNORECASE)
-            for match in matches:
-                entity_name = match.group().strip()
-                
-                # Clean and normalize entity name
-                entity_name = re.sub(r'\s+', ' ', entity_name)
-                entity_name = entity_name.title()
-                
-                if len(entity_name) > 2 and entity_name.lower() not in seen_entities:
-                    seen_entities.add(entity_name.lower())
-                    
-                    # Determine entity type
-                    entity_type_id = self._classify_entity(entity_name, text)
-                    
-                    # Generate summary
-                    summary = self._generate_entity_summary(entity_name, text)
-                    
-                    entities.append({
-                        "name": entity_name,
-                        "entity_type_id": entity_type_id,
-                        "summary": summary
-                    })
-        
-        # Limit to top 20 entities
-        entities = entities[:20]
-        
-        logger.debug(f"Extracted {len(entities)} entities: {[e['name'] for e in entities]}")
-        return {"extracted_entities": entities}
+        logger.debug(f"Extracted {len(entities)} entities")
+        return {"extracted_entities": list(entities.values())}
     
     async def _extract_relationships(self, text: str) -> Dict[str, Any]:
-        """Extract relationships from text"""
+        """Extract up to MAX_RELATIONSHIPS by linking the entities nearest to each relationship phrase"""
         relationships = []
         
-        # Simple relationship extraction based on indicators
-        sentences = re.split(r'[.!?]+', text)
-        
-        for sentence in sentences:
-            sentence = sentence.strip()
-            if len(sentence) < 10:
-                continue
-                
-            # Look for relationship indicators
+        for sentence in SENTENCE_BREAK.split(text):
+            entities = find_entities(sentence)
+            starts = [start for start, _, _ in entities]
+            ends = [end for _, end, _ in entities]
             for indicator in self.relationship_indicators:
-                if indicator in sentence.lower():
-                    # Extract potential entities from the sentence
-                    words = sentence.split()
-                    entities_in_sentence = []
-                    
-                    for word in words:
-                        if len(word) > 2 and word[0].isupper():
-                            entities_in_sentence.append(word)
-                    
-                    # Create relationships between entities
-                    if len(entities_in_sentence) >= 2:
-                        source = entities_in_sentence[0]
-                        target = entities_in_sentence[1]
-                        
-                        relationships.append({
-                            "source_name": source,
-                            "target_name": target,
-                            "relation_type": indicator.replace(" ", "_"),
-                            "summary": sentence[:100] + "..." if len(sentence) > 100 else sentence
-                        })
-        
-        # Limit relationships
-        relationships = relationships[:15]
+                for match in re.finditer(rf"\b{indicator}\b", sentence, re.IGNORECASE):
+                    before = bisect_right(ends, match.start()) - 1
+                    after = bisect_left(starts, match.end())
+                    if before < 0 or after == len(entities):
+                        continue
+                    source, target = entities[before][2], entities[after][2]
+                    if sentence[match.end():].lstrip().lower().startswith("by "):  # "X was created by Y"
+                        source, target = target, source
+                    relationships.append({
+                        "source_name": source,
+                        "target_name": target,
+                        "relation_type": indicator.replace(" ", "_"),
+                        "summary": sentence[:100] + "..." if len(sentence) > 100 else sentence
+                    })
+                    if len(relationships) == MAX_RELATIONSHIPS:
+                        return {"extracted_edges": relationships}
         
         logger.debug(f"Extracted {len(relationships)} relationships")
         return {"extracted_edges": relationships}
@@ -166,7 +181,7 @@ class InHouseLLMClient:
     def _generate_entity_summary(self, entity_name: str, context: str) -> str:
         """Generate a summary for the entity based on context"""
         # Find sentences mentioning the entity
-        sentences = re.split(r'[.!?]+', context)
+        sentences = SENTENCE_BREAK.split(context)
         relevant_sentences = []
         
         for sentence in sentences:
@@ -196,7 +211,7 @@ class InHouseKnowledgeExtractor:
         from knowledge_models import EntityNode, utc_now
         
         # Prepare context for extraction
-        context_text = f"Episode: {episode.content}\n"
+        context_text = SPEAKER_LABEL.sub("", episode.content[:MAX_EXTRACTION_CHARS])
         
         # Extract entities using our LLM client
         messages = [Message(role="user", content=context_text)]
@@ -232,8 +247,7 @@ class InHouseKnowledgeExtractor:
             return []
         
         # Prepare context for relationship extraction
-        context_text = f"Episode: {episode.content}\n"
-        context_text += f"Entities: {', '.join([node.name for node in nodes])}\n"
+        context_text = SPEAKER_LABEL.sub("", episode.content[:MAX_EXTRACTION_CHARS])
         
         # Extract relationships using our LLM client
         messages = [Message(role="user", content=context_text)]
@@ -243,11 +257,11 @@ class InHouseKnowledgeExtractor:
         
         # Convert to EdgeNode objects
         edges = []
-        node_map = {node.name: node for node in nodes}
+        node_map = {node.name.lower(): node for node in nodes}
         
         for edge_data in extracted_edges:
-            source_name = edge_data["source_name"]
-            target_name = edge_data["target_name"]
+            source_name = edge_data["source_name"].lower()
+            target_name = edge_data["target_name"].lower()
             
             if source_name in node_map and target_name in node_map:
                 edge = EdgeNode(
@@ -265,45 +279,6 @@ class InHouseKnowledgeExtractor:
         return edges
 
 
-class AionisEmbedder:
-    """Simple embedding service for knowledge search"""
-    
-    def __init__(self):
-        pass
-    
-    def create(self, text: str) -> List[float]:
-        """Create embedding for text"""
-        return self._text_to_embedding(text)
-    
-    def create_many(self, texts: List[str]) -> List[List[float]]:
-        """Create embeddings for multiple texts"""
-        return [self.create(text) for text in texts]
-    
-    def _text_to_embedding(self, text: str) -> List[float]:
-        """Convert text to a simple embedding vector"""
-        # Simple hash-based embedding for testing
-        # In production, use proper embedding model
-        import hashlib
-        
-        # Create a simple 768-dimensional embedding
-        hash_obj = hashlib.sha256(text.encode())
-        hash_bytes = hash_obj.digest()
-        
-        # Convert to float vector
-        embedding = []
-        for i in range(0, len(hash_bytes), 4):
-            chunk = hash_bytes[i:i+4]
-            if len(chunk) == 4:
-                value = int.from_bytes(chunk, 'big') / (2**32 - 1)  # Normalize to 0-1
-                embedding.append(value)
-        
-        # Pad or truncate to 768 dimensions
-        while len(embedding) < 768:
-            embedding.append(0.0)
-        
-        return embedding[:768]
-
-
 class AionisKnowledgeService:
     """Main knowledge service with Neo4j integration"""
     
@@ -313,7 +288,6 @@ class AionisKnowledgeService:
         self.neo4j_password = neo4j_password
         self.neo4j_driver = None
         self.knowledge_extractor = InHouseKnowledgeExtractor()
-        self.embedder = AionisEmbedder()
     
     async def initialize(self) -> bool:
         """Initialize the service"""
@@ -569,30 +543,52 @@ class AionisKnowledgeService:
         async with self.neo4j_driver.session() as session:
             return await session.execute_write(work)
 
+    async def delete_group(self, group_id: str) -> None:
+        """Delete every episode, entity and relationship of one group. Raises on failure with nothing deleted."""
+        async def work(tx):
+            removed = await tx.run(
+                """
+                MATCH (n {project_id: $project_id, group_id: $group_id})
+                WHERE n:Episode OR n:Entity
+                DETACH DELETE n
+                """,
+                project_id=self._extract_project_id(group_id),
+                group_id=group_id,
+            )
+            await removed.consume()
+
+        async with self.neo4j_driver.session() as session:
+            await session.execute_write(work)
+
     async def search(self, query: str, group_ids: Optional[List[str]] = None,
                     num_results: int = 10) -> Dict[str, Any]:
-        """Search knowledge graph using semantic and keyword search"""
+        """Find entities whose name or summary contains words of the query, best match first"""
         try:
-            # Generate query embedding
-            query_embedding = self.embedder.create(query)
+            words = [w.strip(".,;:!?\"'()[]").lower() for w in query.split()]
+            terms = list(dict.fromkeys(w for w in words if w and w not in NON_ENTITY_WORDS))
+            if not terms:
+                terms = list(dict.fromkeys(w for w in words if w))
+            terms = terms[:MAX_SEARCH_TERMS]
             
             project_ids = [self._extract_project_id(g) if ":" in g else g for g in group_ids] if group_ids else None
             # Search in Neo4j
             async with self.neo4j_driver.session() as session:
-                # Case-insensitive search using LOWER() in Cypher, scoped by project_id + group_id
+                # Case-insensitive search, scoped by project_id + group_id
                 cypher_query = """
                 MATCH (e:Entity)
                 WHERE ($project_ids IS NULL OR e.project_id IN $project_ids)
                 AND ($group_ids IS NULL OR e.group_id IN $group_ids OR e.project_id IN $group_ids)
-                AND (LOWER(e.name) CONTAINS LOWER($query_text) OR LOWER(e.summary) CONTAINS LOWER($query_text))
+                WITH e, size([term IN $terms WHERE LOWER(e.name + ' ' + coalesce(e.summary, '')) CONTAINS term]) AS hits
+                WHERE hits > 0
                 OPTIONAL MATCH (e)-[:MENTIONED_IN]->(ep:Episode)
-                RETURN e, collect(ep) as episodes
+                RETURN e, hits, collect(ep) as episodes
+                ORDER BY hits DESC, e.created_at DESC
                 LIMIT $limit
                 """
                 
                 result = await session.run(
                     cypher_query,
-                    query_text=query,
+                    terms=terms,
                     project_ids=project_ids,
                     group_ids=group_ids,
                     limit=num_results

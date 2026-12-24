@@ -104,6 +104,7 @@ jobs:
           python3 -m unittest \
             internal/mcp/tools/test_validation.py \
             internal/mcp/tools/test_delete_memory.py \
+            internal/mcp/test_aionis_client.py \
             internal/mcp/test_auth_forwarding.py \
             internal/knowledge/python/test_worker_server.py \
             internal/knowledge/python/test_knowledge_service.py
@@ -227,6 +228,7 @@ jobs:
           # Runs before the fake OpenAI key is stored, because writes use that key for embeddings.
           AIONIS_API_KEY="$API_KEY" python3 .github/scripts/e2e_delete_memory.py
           python3 .github/scripts/e2e_tenant_isolation.py
+          python3 .github/scripts/e2e_search.py
           curl -fsS -X PUT http://127.0.0.1:8080/control/v1/project/settings \
             -H "Authorization: Bearer $API_KEY" \
             -H "Content-Type: application/json" \

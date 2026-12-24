@@ -82,6 +82,11 @@ func createMemory(as *AppState) gin.HandlerFunc {
 			return
 		}
 
+		if err := memory.ValidateMessages(req.Messages); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
 		memoryData.AgentID = agentID
 
 		if memoryData.Metadata == nil {
@@ -180,11 +185,12 @@ func searchMemory(as *AppState) gin.HandlerFunc {
 		sessionID := c.Param("sessionId")
 
 		var params struct {
-			Query   string `form:"query"`
-			Q       string `form:"q"`
-			AgentID string `form:"agent_id" binding:"required"`
-			UserID  string `form:"user_id" binding:"required"`
-			Limit   int    `form:"limit"`
+			Query    string  `form:"query"`
+			Q        string  `form:"q"`
+			AgentID  string  `form:"agent_id" binding:"required"`
+			UserID   string  `form:"user_id" binding:"required"`
+			Limit    int     `form:"limit"`
+			MinScore float64 `form:"min_score" binding:"gte=0,lte=1"`
 		}
 
 		if err := c.ShouldBindQuery(&params); err != nil {
@@ -201,14 +207,20 @@ func searchMemory(as *AppState) gin.HandlerFunc {
 			return
 		}
 
+		if len(searchText) > memory.MaxSearchQueryLength {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("query is too long (max %d bytes)", memory.MaxSearchQueryLength)})
+			return
+		}
+
 		if params.Limit <= 0 {
 			params.Limit = 10
 		}
 
 		query := memory.MemorySearchQuery{
-			Text:    searchText,
-			AgentID: params.AgentID,
-			Limit:   params.Limit,
+			Text:     searchText,
+			AgentID:  params.AgentID,
+			Limit:    params.Limit,
+			MinScore: params.MinScore,
 			Metadata: map[string]any{
 				"session_id": sessionID,
 			},
@@ -239,14 +251,20 @@ func searchKnowledge(as *AppState) gin.HandlerFunc {
 		sessionID := c.Param("sessionId")
 
 		var queryParams struct {
-			Query   string `form:"query" binding:"required"`
-			AgentID string `form:"agent_id" binding:"required"`
-			UserID  string `form:"user_id" binding:"required"`
-			Limit   int    `form:"limit"`
+			Query    string  `form:"query" binding:"required"`
+			AgentID  string  `form:"agent_id" binding:"required"`
+			UserID   string  `form:"user_id" binding:"required"`
+			Limit    int     `form:"limit"`
+			MinScore float64 `form:"min_score" binding:"gte=0,lte=1"`
 		}
 
 		if err := c.ShouldBindQuery(&queryParams); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		if len(queryParams.Query) > memory.MaxSearchQueryLength {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("query is too long (max %d bytes)", memory.MaxSearchQueryLength)})
 			return
 		}
 
@@ -258,7 +276,7 @@ func searchKnowledge(as *AppState) gin.HandlerFunc {
 			Text:     queryParams.Query,
 			AgentID:  queryParams.AgentID,
 			Limit:    queryParams.Limit,
-			MinScore: 0.7,
+			MinScore: queryParams.MinScore,
 			Metadata: map[string]any{
 				"session_id": sessionID,
 			},
@@ -300,6 +318,11 @@ func createKnowledge(as *AppState) gin.HandlerFunc {
 
 		if agentID == "" || userID == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "agent_id and user_id are required"})
+			return
+		}
+
+		if err := memory.ValidateMessages(req.Messages); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 
@@ -360,6 +383,10 @@ func updateKnowledge(as *AppState) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "messages are required and cannot be empty"})
 			return
 		}
+		if err := memory.ValidateMessages(req.Messages); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		for i := range req.Messages {
 			if req.Messages[i].Content == "" {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "message content cannot be empty"})
@@ -374,14 +401,6 @@ func updateKnowledge(as *AppState) gin.HandlerFunc {
 		}
 
 		ctx := c.Request.Context()
-		oldMessages, err := as.MemoryService.GetMessages(ctx, sessionID, agentID, allMessages, uuid.Nil)
-		if err != nil {
-			as.Logger.Error("Failed to get current knowledge", zap.Error(err))
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update knowledge"})
-			return
-		}
-
-		// Store the replacement first so a failed write never loses the existing knowledge.
 		mem := &memory.Memory{
 			Messages:  req.Messages,
 			AgentID:   agentID,
@@ -390,18 +409,10 @@ func updateKnowledge(as *AppState) gin.HandlerFunc {
 				"user_id": userID,
 			},
 		}
-		if err := as.MemoryService.PutMemory(ctx, sessionID, agentID, mem, false); err != nil {
-			as.Logger.Error("Failed to store updated knowledge", zap.Error(err))
+		if err := as.MemoryService.ReplaceMemory(ctx, sessionID, agentID, mem); err != nil {
+			as.Logger.Error("Failed to update knowledge", zap.Error(err))
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update knowledge"})
 			return
-		}
-
-		if len(oldMessages) > 0 {
-			if err := as.MemoryService.DeleteMessages(ctx, sessionID, agentID, extractMessageUUIDs(oldMessages)); err != nil {
-				as.Logger.Error("Failed to delete old knowledge", zap.Error(err))
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update knowledge"})
-				return
-			}
 		}
 
 		c.JSON(http.StatusOK, gin.H{

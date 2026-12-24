@@ -93,6 +93,7 @@ func serveSessionRequest(svc memory.MemoryService, method, path, body string) *h
 	as := &AppState{MemoryService: svc, Logger: zap.NewNop()}
 	router := gin.New()
 	router.DELETE("/sessions/v1/:sessionId/memories/", deleteMemory(as))
+	router.POST("/sessions/v1/:sessionId/memories/", createMemory(as))
 	router.POST("/sessions/v1/:sessionId/knowledge/", createKnowledge(as))
 	router.PUT("/sessions/v1/:sessionId/knowledge/", updateKnowledge(as))
 	router.DELETE("/sessions/v1/:sessionId/knowledge/", deleteKnowledge(as))
@@ -159,18 +160,13 @@ func TestDelete_ReadFailureIsReported(t *testing.T) {
 	}
 }
 
-func TestUpdateKnowledge_StoresNewMessagesBeforeDeletingOld(t *testing.T) {
-	const body = `{"messages":[{"role":"user","content":"new"}]}`
-
-	svc, ids := newDeleteTestService(12)
-	require.Equal(t, http.StatusOK, serveSessionRequest(svc, http.MethodPut, "knowledge", body).Code)
-	assert.Equal(t, []string{"put", "delete"}, svc.calls)
-	assert.Equal(t, ids, svc.deletedUUIDs)
-
-	failing, _ := newDeleteTestService(2)
-	failing.putMemErr = errors.New("write failed")
-	require.Equal(t, http.StatusInternalServerError, serveSessionRequest(failing, http.MethodPut, "knowledge", body).Code)
-	assert.Empty(t, failing.deletedUUIDs)
+func TestUpdateKnowledge_ReportsFailure(t *testing.T) {
+	svc, _ := newDeleteTestService(2)
+	svc.putMemErr = errors.New("provider said: secret detail")
+	w := serveSessionRequest(svc, http.MethodPut, "knowledge", `{"messages":[{"role":"user","content":"new"}]}`)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.JSONEq(t, `{"error":"failed to update knowledge"}`, w.Body.String())
+	assert.Empty(t, svc.calls, "the handler must leave the replacement to one ReplaceMemory call")
 }
 
 func TestCreateKnowledge_HidesInternalErrors(t *testing.T) {
@@ -179,4 +175,50 @@ func TestCreateKnowledge_HidesInternalErrors(t *testing.T) {
 	w := serveSessionRequest(svc, http.MethodPost, "knowledge", `{"messages":[{"role":"user","content":"new"}]}`)
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.JSONEq(t, `{"error":"failed to create knowledge"}`, w.Body.String())
+}
+
+func TestDeleteSession_KeepsSessionWhenContentDeletionFails(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name    string
+		dataErr error
+		status  int
+		deleted []string
+	}{
+		{"content deleted", nil, http.StatusOK, []string{"s1"}},
+		{"graph down", errors.New("neo4j down"), http.StatusInternalServerError, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := &mockSessionManager{}
+			as := &AppState{
+				MemoryService:  &mockMemoryService{deleteSessionErr: tc.dataErr},
+				SessionService: manager,
+				Logger:         zap.NewNop(),
+			}
+			router := gin.New()
+			router.DELETE("/sessions/:sessionId", deleteSession(as))
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/sessions/s1", nil))
+			assert.Equal(t, tc.status, w.Code)
+			assert.Equal(t, tc.deleted, manager.deleted)
+		})
+	}
+}
+
+func TestSessionRoutes_RejectOversizedInput(t *testing.T) {
+	message := func(size int) string {
+		return `{"messages":[{"role":"user","content":"` + strings.Repeat("a", size) + `"}]}`
+	}
+	tooMany := `{"messages":[` + strings.Repeat(`{"role":"user","content":"a"},`, memory.MaxMessagesPerMemory) + `{"role":"user","content":"a"}]}`
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "memories"}, {http.MethodPost, "knowledge"}, {http.MethodPut, "knowledge"},
+	} {
+		svc, _ := newDeleteTestService(0)
+		for _, body := range []string{message(memory.MaxMessageLength + 1), tooMany, `{"messages":[]}`} {
+			assert.Equal(t, http.StatusBadRequest, serveSessionRequest(svc, tc.method, tc.path, body).Code, "%s %s", tc.method, tc.path)
+		}
+		assert.Nil(t, svc.lastPutMem)
+		assert.Nil(t, svc.lastReplaceMem)
+		assert.Less(t, serveSessionRequest(svc, tc.method, tc.path, message(memory.MaxMessageLength)).Code, 300, "%s %s", tc.method, tc.path)
+	}
 }

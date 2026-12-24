@@ -18,7 +18,15 @@ import (
 type EmbeddingService interface {
 	GenerateEmbedding(ctx context.Context, text string) ([]float32, error)
 	GenerateEmbeddings(ctx context.Context, texts []string) ([][]float32, error)
+	// Embed generates one embedding per text and names the model that produced them.
+	Embed(ctx context.Context, texts []string) (*EmbeddingBatch, error)
 	GetDimension() int
+}
+
+// EmbeddingBatch holds embeddings from one model. Vectors from different models are not comparable.
+type EmbeddingBatch struct {
+	Vectors [][]float32
+	Model   string
 }
 
 // OpenAIEmbeddingService implements EmbeddingService using OpenAI's API
@@ -175,6 +183,15 @@ func (s *OpenAIEmbeddingService) GenerateEmbeddings(ctx context.Context, texts [
 	return embeddings, nil
 }
 
+// Embed implements EmbeddingService.
+func (s *OpenAIEmbeddingService) Embed(ctx context.Context, texts []string) (*EmbeddingBatch, error) {
+	vectors, err := s.GenerateEmbeddings(ctx, texts)
+	if err != nil {
+		return nil, err
+	}
+	return &EmbeddingBatch{Vectors: vectors, Model: "openai/" + s.model}, nil
+}
+
 // GetDimension returns the dimension of embeddings produced by this service
 func (s *OpenAIEmbeddingService) GetDimension() int {
 	return s.dimension
@@ -241,6 +258,15 @@ func (s *LocalEmbeddingService) GenerateEmbeddings(ctx context.Context, texts []
 	}
 
 	return embeddings, nil
+}
+
+// Embed implements EmbeddingService.
+func (s *LocalEmbeddingService) Embed(ctx context.Context, texts []string) (*EmbeddingBatch, error) {
+	vectors, err := s.GenerateEmbeddings(ctx, texts)
+	if err != nil {
+		return nil, err
+	}
+	return &EmbeddingBatch{Vectors: vectors, Model: "mock"}, nil
 }
 
 // GetDimension returns the dimension of embeddings produced by this service
@@ -325,8 +351,17 @@ func (s *SentenceTransformersEmbeddingService) GenerateEmbedding(ctx context.Con
 
 // GenerateEmbeddings generates real embeddings via the persistent Python worker's /embed endpoint.
 func (s *SentenceTransformersEmbeddingService) GenerateEmbeddings(ctx context.Context, texts []string) ([][]float32, error) {
+	batch, err := s.Embed(ctx, texts)
+	if err != nil {
+		return nil, err
+	}
+	return batch.Vectors, nil
+}
+
+// Embed implements EmbeddingService with the model name that the worker reports.
+func (s *SentenceTransformersEmbeddingService) Embed(ctx context.Context, texts []string) (*EmbeddingBatch, error) {
 	if len(texts) == 0 {
-		return [][]float32{}, nil
+		return &EmbeddingBatch{Vectors: [][]float32{}, Model: s.modelName}, nil
 	}
 
 	requestData := map[string]interface{}{
@@ -367,6 +402,7 @@ func (s *SentenceTransformersEmbeddingService) GenerateEmbeddings(ctx context.Co
 	// Parse response
 	var response struct {
 		Embeddings [][]float32 `json:"embeddings"`
+		Model      string      `json:"model"`
 		Error      string      `json:"error,omitempty"`
 	}
 
@@ -389,7 +425,7 @@ func (s *SentenceTransformersEmbeddingService) GenerateEmbeddings(ctx context.Co
 		}
 	}
 
-	return response.Embeddings, nil
+	return &EmbeddingBatch{Vectors: response.Embeddings, Model: response.Model}, nil
 }
 
 // GetDimension returns the dimension of embeddings produced by this service
@@ -463,6 +499,16 @@ func (d *DynamicEmbeddingService) GenerateEmbeddings(ctx context.Context, texts 
 		return svc.GenerateEmbeddings(ctx, texts)
 	}
 	return d.fallback.GenerateEmbeddings(ctx, texts)
+}
+
+// Embed implements EmbeddingService with the same routing as GenerateEmbeddings.
+func (d *DynamicEmbeddingService) Embed(ctx context.Context, texts []string) (*EmbeddingBatch, error) {
+	if key := tenant.OpenAIKeyFromContext(ctx); key != "" {
+		svc := NewOpenAIEmbeddingService(key, "text-embedding-3-small")
+		svc.dimension = d.dimension
+		return svc.Embed(ctx, texts)
+	}
+	return d.fallback.Embed(ctx, texts)
 }
 
 func (d *DynamicEmbeddingService) GetDimension() int {

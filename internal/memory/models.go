@@ -13,7 +13,23 @@ const (
 	DefaultLastNMessages = 50
 	MaxMessagesPerMemory = 30
 	MaxMessageLength     = 50000
+	// MaxSearchQueryLength is the largest search query, in bytes
+	MaxSearchQueryLength = 1000
 )
+
+// ValidateMessages reports whether messages can be stored in one call: 1 to MaxMessagesPerMemory messages,
+// each with at most MaxMessageLength bytes of content.
+func ValidateMessages(messages []Message) error {
+	if count := len(messages); count == 0 || count > MaxMessagesPerMemory {
+		return fmt.Errorf("1 to %d messages are required, got %d", MaxMessagesPerMemory, count)
+	}
+	for i := range messages {
+		if len(messages[i].Content) > MaxMessageLength {
+			return fmt.Errorf("message %d is too long (max %d bytes)", i, MaxMessageLength)
+		}
+	}
+	return nil
+}
 
 type RoleType string
 
@@ -80,6 +96,10 @@ type Message struct {
 	TokenCount int `json:"token_count"`
 	// Vector embedding for semantic search
 	Embedding []float32 `json:"embedding,omitempty"`
+	// The model that produced Embedding; empty when unknown, such as for a vector sent by the client
+	EmbeddingModel string `json:"-"`
+	// Semantic similarity to the query; set only in search results
+	Score float64 `json:"score,omitempty"`
 }
 
 // Memory represents a collection of messages and facts for an agent session
