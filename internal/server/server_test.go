@@ -206,6 +206,15 @@ func TestSearchMemory_QueryBindingAndScoping(t *testing.T) {
 		assert.Equal(t, "sess-456", memSvc.lastSearch.Metadata["session_id"])
 	})
 
+	t.Run("rejects a query that is too long", func(t *testing.T) {
+		memSvc.lastSearch = nil
+		url := "/sessions/v1/s/memories/search?agent_id=a&user_id=u&q=" + strings.Repeat("a", memory.MaxSearchQueryLength+1)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, url, nil))
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Nil(t, memSvc.lastSearch)
+	})
+
 	t.Run("returns 400 when query/q or required params are missing", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/sessions/v1/sess-456/memories/search?agent_id=agent-2&user_id=user-2", nil)
 		w := httptest.NewRecorder()

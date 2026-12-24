@@ -13,7 +13,23 @@ const (
 	DefaultLastNMessages = 50
 	MaxMessagesPerMemory = 30
 	MaxMessageLength     = 50000
+	// MaxSearchQueryLength is the largest search query, in bytes
+	MaxSearchQueryLength = 1000
 )
+
+// ValidateMessages reports whether messages can be stored in one call: 1 to MaxMessagesPerMemory messages,
+// each with at most MaxMessageLength bytes of content.
+func ValidateMessages(messages []Message) error {
+	if count := len(messages); count == 0 || count > MaxMessagesPerMemory {
+		return fmt.Errorf("1 to %d messages are required, got %d", MaxMessagesPerMemory, count)
+	}
+	for i := range messages {
+		if len(messages[i].Content) > MaxMessageLength {
+			return fmt.Errorf("message %d is too long (max %d bytes)", i, MaxMessageLength)
+		}
+	}
+	return nil
+}
 
 type RoleType string
 

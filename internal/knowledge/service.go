@@ -397,11 +397,11 @@ func (s *KnowledgeMemoryService) DeleteSessionData(ctx context.Context, sessionI
 	})
 }
 
-// prepareMessages checks the message count and then embeds the messages. Call it before locking, so a
+// prepareMessages checks the message limits and then embeds the messages. Call it before locking, so a
 // slow embedding provider does not hold up other writes. The store enforces the same limits.
 func (s *KnowledgeMemoryService) prepareMessages(ctx context.Context, messages []memory.Message) error {
-	if count := len(messages); count == 0 || count > memory.MaxMessagesPerMemory {
-		return fmt.Errorf("memory must contain 1 to %d messages, got %d", memory.MaxMessagesPerMemory, count)
+	if err := memory.ValidateMessages(messages); err != nil {
+		return err
 	}
 	return s.embedMessages(ctx, messages)
 }

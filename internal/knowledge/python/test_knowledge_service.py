@@ -1,3 +1,4 @@
+import time
 import unittest
 from unittest.mock import AsyncMock, MagicMock
 
@@ -96,6 +97,25 @@ class TestKnowledgeService(unittest.IsolatedAsyncioTestCase):
         names = [name for _, _, name in find_entities(text)]
         for value in ("bob.lee@acme.co.uk", "2026-01-31", "$1,250.00", "https://acme.com/pay"):
             self.assertIn(value, names)
+
+    async def test_extraction_work_is_bounded_for_hostile_text(self):
+        size = 1_500_000  # 30 messages of 50,000 characters
+        for unit in ("Aa bb ", "A-", "a.", "a@", "a.a@", "A manages B ", "manages ", "$1 ", "The ", "www."):
+            with self.subTest(unit=unit):
+                started = time.perf_counter()
+                nodes, edges = await self.extract(unit * (size // len(unit)))
+                self.assertLess(time.perf_counter() - started, 1)
+                self.assertLessEqual(len(nodes), 20)
+                self.assertLessEqual(len(edges), 15)
+
+    async def test_search_terms_are_limited(self):
+        async def records():
+            return
+            yield
+
+        self.session.run.return_value = records()
+        await self.service.search(" ".join(f"w{i}" for i in range(500)), [GROUP])
+        self.assertEqual(len(self.session.run.await_args.kwargs["terms"]), 32)
 
 
 if __name__ == "__main__":

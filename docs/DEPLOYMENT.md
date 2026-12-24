@@ -86,6 +86,7 @@ Check these changes before upgrading:
 - Messages stored before this version are found by their words only, not by meaning, because the model that embedded them was not recorded. Messages stored from now on are found both ways.
 - Changing a project's OpenAI key setting changes the embedding model. Messages embedded by the earlier model are then found by their words only.
 - Deleting a session now also deletes its messages and knowledge graph data. It needs the worker and Neo4j to be running.
+- Messages above 50,000 bytes and search queries above 1,000 bytes return 400.
 - Request bodies above `common.http.max_request_size` (5 MB by default) return 413.
 
 ---
