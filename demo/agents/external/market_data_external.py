@@ -14,6 +14,8 @@ import time
 from datetime import datetime, timezone
 from typing import Dict, Any, List
 
+from config.api_config import api_config
+
 class MarketDataExternalAgent:
     """
     Real external agent that actually interacts with Aionis APIs.
@@ -22,8 +24,7 @@ class MarketDataExternalAgent:
     
     def __init__(self):
         self.agent_id = "market-data-external"
-        self.base_url = "http://localhost:8080"
-        self.user_id = "demo_user_2025"  # Will be provided by MCP call
+        self.base_url = api_config.aionis_base_url
         
     def process_mcp_request(self, mcp_request: Dict[str, Any], session_id: str, user_id: str) -> Dict[str, Any]:
         """
@@ -63,24 +64,25 @@ class MarketDataExternalAgent:
         print(f"   📡 Reading Aionis session context...")
         
         # Build the exact URL and params for transparency
-        url = f"{self.base_url}/sessions/v1/{session_id}/memories"
+        url = f"{self.base_url}/sessions/v1/{session_id}/memories/search"
         params = {
             "agent_id": self.agent_id,
             "user_id": user_id,
-            "last_n": "10"
+            "query": "portfolio",
+            "limit": "10"
         }
         
         print(f"   🌐 GET {url}")
         print(f"   🔧 Params: {params}")
         
         try:
-            response = requests.get(url, params=params, timeout=10)
+            response = requests.get(url, params=params, headers=api_config.aionis_headers(), timeout=20)
             
             print(f"   📊 Status: {response.status_code}")
             
             if response.status_code == 200:
                 data = response.json()
-                message_count = len(data.get("messages", []))
+                message_count = len(data.get("messages") or [])
                 print(f"   ✅ Retrieved {message_count} messages from session")
                 return data
             else:
@@ -159,4 +161,4 @@ def main():
     print(f"MCP_RESPONSE: {json.dumps(response)}")
 
 if __name__ == "__main__":
-    main() 
+    main()

@@ -15,6 +15,31 @@ from config.api_config import api_config
 from config.agent_configs import agent_configs
 
 
+CLAUDE_MAX_TOKENS = 16000  # Includes the model's thinking.
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+def ask_claude(client: anthropic.Anthropic, prompt: str, system: str = None, effort: str = "medium") -> str:
+    """
+    Send one prompt to Claude and return the text of the answer.
+    Raises RuntimeError if Claude declines or returns no text. API errors propagate.
+    """
+    options = {"system": system} if system else {}
+    response = client.beta.messages.create(
+        model=api_config.claude_model,
+        max_tokens=CLAUDE_MAX_TOKENS,
+        output_config={"effort": effort},
+        betas=[FALLBACK_BETA],
+        fallbacks="default",  # Lets another model answer if this one declines.
+        messages=[{"role": "user", "content": prompt}],
+        **options
+    )
+    text = "".join(block.text for block in response.content if block.type == "text")
+    if response.stop_reason == "refusal" or not text:
+        raise RuntimeError(f"Claude returned no answer (stop reason: {response.stop_reason})")
+    return text
+
+
 def log_agent_thought(agent_id: str, thought: str):
     """Log agent thought process if verbose mode is enabled"""
     if api_config.verbose_logging:
@@ -52,7 +77,7 @@ class AgenticDecisionEngine:
     
     def __init__(self, agent_id: str):
         self.agent_id = agent_id
-        self.claude = anthropic.Anthropic(api_key=api_config.claude_api_key)
+        self.claude = anthropic.Anthropic()
         self.config = agent_configs.get_agent_config(agent_id)
     
     def should_log_to_aionis(self, content: str, context: Dict[str, Any]) -> bool:
@@ -97,13 +122,7 @@ class AgenticDecisionEngine:
         
         try:
             log_agent_thought(self.agent_id, "Asking Claude for logging decision...")
-            response = self.claude.messages.create(
-                model="claude-3-5-sonnet-20241022",
-                max_tokens=10,
-                messages=[{"role": "user", "content": decision_prompt}]
-            )
-            
-            decision = response.content[0].text.strip().upper()
+            decision = ask_claude(self.claude, decision_prompt, effort="low").strip().upper()
             decision_bool = decision.startswith("YES")
             log_agent_thought(self.agent_id, f"Claude decision: {decision} -> {decision_bool}")
             return decision_bool
@@ -182,12 +201,12 @@ class AgenticAgent:
         self.agent_id = agent_id
         self.config = agent_configs.get_agent_config(agent_id)
         self.base_url = api_config.aionis_base_url
-        self.claude = anthropic.Anthropic(api_key=api_config.claude_api_key)
+        self.claude = anthropic.Anthropic()
         self.decision_engine = AgenticDecisionEngine(agent_id)
         
         # HTTP session for direct API calls
         self.session = requests.Session()
-        self.session.headers.update({"Content-Type": "application/json"})
+        self.session.headers.update({"Content-Type": "application/json", **api_config.aionis_headers()})
         
         # Track recent successful operations to suppress duplicate 500 errors
         self._recent_success = False
@@ -245,8 +264,8 @@ class AgenticAgent:
                 log_aionis_interaction(self.agent_id, "ADD_MEMORY", f"Logging {len(content)} chars to session {session_id}")
                 
                 # Direct HTTP call to session endpoint
-                endpoint = f"/sessions/v1/{session_id}/memories"
-                params = {"agent_id": self.agent_id, "user_id": user_id, "skip_processing": "true"}
+                endpoint = f"/sessions/v1/{session_id}/memories/"
+                params = {"agent_id": self.agent_id, "user_id": user_id}
                 payload = {
                     "messages": [{
                         "role": "assistant",
@@ -300,7 +319,7 @@ class AgenticAgent:
             if context_needs.get("message_count", 0) > 0:
                 log_aionis_interaction(self.agent_id, "GET_MEMORY", f"Retrieving {context_needs['message_count']} recent messages")
                 
-                endpoint = f"/sessions/v1/{session_id}/memories"
+                endpoint = f"/sessions/v1/{session_id}/memories/"
                 params = {
                     "agent_id": self.agent_id,
                     "user_id": user_id,
@@ -321,7 +340,7 @@ class AgenticAgent:
                     params = {
                         "agent_id": self.agent_id,
                         "user_id": user_id,
-                        "q": term,
+                        "query": term,
                         "limit": "5"
                     }
                     
@@ -334,7 +353,7 @@ class AgenticAgent:
             if knowledge_query:
                 log_aionis_interaction(self.agent_id, "SEARCH_KNOWLEDGE", f"Searching knowledge: {knowledge_query}")
                 
-                endpoint = f"/sessions/v1/{session_id}/knowledge"
+                endpoint = f"/sessions/v1/{session_id}/knowledge/"
                 params = {
                     "agent_id": self.agent_id,
                     "user_id": user_id,
@@ -352,6 +371,17 @@ class AgenticAgent:
             log_aionis_interaction(self.agent_id, "ERROR", f"Context retrieval failed: {e}")
             return {"error": str(e)}
     
+    @staticmethod
+    def session_messages(context: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """
+        Return each message in the retrieved context once, oldest first.
+        Search results include the messages of the other agents in the session; the memory list does not.
+        """
+        found = list((context.get("memory") or {}).get("messages") or [])
+        for result in (context.get("search_results") or {}).values():
+            found.extend(result.get("messages") or [])
+        return sorted({message["uuid"]: message for message in found}.values(), key=lambda m: m["created_at"])
+    
     def call_claude_with_system_prompt(self, user_message: str, context: str = "") -> str:
         """
         Call Claude with the agent's system prompt and optional context.
@@ -365,15 +395,7 @@ class AgenticAgent:
             full_message = user_message
         
         try:
-            response = self.claude.messages.create(
-                model="claude-3-5-sonnet-20241022",
-                max_tokens=4000,
-                system=system_prompt,
-                messages=[{"role": "user", "content": full_message}]
-            )
-            
-            return response.content[0].text
-            
+            return ask_claude(self.claude, full_message, system=system_prompt)
         except Exception as e:
             raise RuntimeError(f"Claude API call failed: {e}")
     
@@ -404,4 +426,4 @@ class AgenticAgent:
             return target_agent
         
         return None 
-        return None 
+        return None
