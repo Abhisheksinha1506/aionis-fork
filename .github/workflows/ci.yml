@@ -13,7 +13,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A new push to a pull request replaces its old run. On main, a run that has started always finishes.
+  # GitHub keeps only the newest waiting run, so a third quick merge still replaces the second.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint-and-validate:
@@ -42,6 +44,7 @@ jobs:
         run: |
           ruby -ryaml -e '
             %w[
+              .github/dependabot.yml
               .github/workflows/ci.yml
               .github/workflows/release.yml
               docker-compose.yml
@@ -52,6 +55,14 @@ jobs:
           docker compose -f docker-compose.yml config --quiet
           AIONIS_DB_PASSWORD=ci NEO4J_PASSWORD=ci AIONIS_CLUSTER_API_KEY=ci AIONIS_ENCRYPTION_KEY=ci AIONIS_WORKER_SECRET=ci \
             docker compose -f docker-compose.prod.yml --profile bundled-db config --quiet
+
+      - name: Check requirements files for local paths
+        run: |
+          # Dependabot reads every requirements file, and a local path it cannot fetch stops all Python updates.
+          if git ls-files '*requirements*.txt' | xargs grep -nE '^[[:space:]]*(-e[[:space:]]+|--editable[[:space:]=]+)?(\.{0,2}/|file:)'; then
+            echo "Remove the local paths above from the requirements files."
+            exit 1
+          fi
 
   go-test:
     name: Go Vet, Test & Build
