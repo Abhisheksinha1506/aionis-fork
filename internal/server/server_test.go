@@ -75,6 +75,9 @@ func (m *mockMemoryService) DeleteSessionData(ctx context.Context, sessionID str
 	}
 	return finish(ctx)
 }
+func (m *mockMemoryService) StartSession(ctx context.Context, sessionID string, create func(ctx context.Context) error) error {
+	return create(ctx)
+}
 func (m *mockMemoryService) SearchMemory(ctx context.Context, query *memory.MemorySearchQuery) (*memory.MemorySearchResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

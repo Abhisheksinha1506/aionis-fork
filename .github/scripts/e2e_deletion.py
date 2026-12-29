@@ -93,6 +93,13 @@ call("DELETE", "/cluster/v1/sessions/del-session", 404)
 create_session()
 assert_empty("Serengeti")
 
+# Graph text can outlive its messages in the same way. A new session clears it.
+store("Limpopo")
+run_sql(f"UPDATE messages SET deleted_at = NOW() WHERE {owned}")
+run_sql(f"UPDATE sessions SET deleted_at = NOW() WHERE {owned} AND deleted_at IS NULL")
+create_session()
+assert_empty("Limpopo")
+
 store("Okavango")
 run_sql(f"UPDATE users SET deleted_at = NOW() WHERE {owned} AND deleted_at IS NULL")
 create_user(expected=409)

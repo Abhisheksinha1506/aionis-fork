@@ -19,6 +19,7 @@ const GinContextProjectKey = "aionis_project_id"
 
 type contextKey struct{}
 type openAIKeyContextKey struct{}
+type sessionUserContextKey struct{}
 
 // WithOpenAIKey stores a per-request BYOK OpenAI API key in ctx.
 func WithOpenAIKey(ctx context.Context, key string) context.Context {
@@ -38,6 +39,17 @@ func OpenAIKeyFromContext(ctx context.Context) string {
 		return strings.TrimSpace(v)
 	}
 	return ""
+}
+
+// WithSessionUser stores the user that the request was authorized as for its session.
+func WithSessionUser(ctx context.Context, userID string) context.Context {
+	return context.WithValue(ctx, sessionUserContextKey{}, userID)
+}
+
+// SessionUserFromContext returns the user stored by WithSessionUser, or "" outside a session request.
+func SessionUserFromContext(ctx context.Context) string {
+	userID, _ := ctx.Value(sessionUserContextKey{}).(string)
+	return userID
 }
 
 // WithProjectID returns a new context carrying the given projectID.
