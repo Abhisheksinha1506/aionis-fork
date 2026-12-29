@@ -105,12 +105,22 @@ export function Hero() {
               </span>
             </div>
 
-            <div className="relative aspect-[16/9] w-full bg-canvas">
-              <img
-                src="/demo.gif"
-                alt="Animated demonstration of Aionis multi-agent collaboration: one agent stores session memories and extracted facts while another agent queries and retrieves them."
-                className="h-full w-full object-contain"
-              />
+            <div className="relative aspect-[800/524] w-full bg-canvas">
+              <video
+                autoPlay
+                loop
+                muted
+                playsInline
+                aria-label="Animated demonstration of Aionis multi-agent collaboration: one agent stores session memories and extracted facts while another agent queries and retrieves them."
+                className="h-full w-full object-cover"
+              >
+                <source src="/demo.mp4" type="video/mp4" />
+                <img
+                  src="/demo.gif"
+                  alt="Animated demonstration of Aionis multi-agent collaboration: one agent stores session memories and extracted facts while another agent queries and retrieves them."
+                  className="h-full w-full object-cover"
+                />
+              </video>
             </div>
           </div>
 
