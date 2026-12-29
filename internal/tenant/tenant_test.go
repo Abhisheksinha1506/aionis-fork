@@ -35,3 +35,19 @@ func TestProjectIDContextAndNamespacing(t *testing.T) {
 	// Idempotent if already prefixed
 	assert.Equal(t, gidA, NamespaceGroupID(ctxA, gidA))
 }
+
+func TestIsCanonicalScopeID(t *testing.T) {
+	const projectID = "11111111-1111-1111-1111-111111111111"
+	ctx := WithProjectID(context.Background(), projectID)
+	for scopeID, want := range map[string]bool{
+		"s1":              true,
+		"a:b":             true,
+		" s1":             false,
+		"s1\n":            false,
+		projectID + ":s1": false,
+	} {
+		if got := IsCanonicalScopeID(ctx, scopeID); got != want {
+			t.Errorf("IsCanonicalScopeID(%q) = %v, want %v", scopeID, got, want)
+		}
+	}
+}
