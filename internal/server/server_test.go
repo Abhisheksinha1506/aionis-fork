@@ -414,6 +414,7 @@ func (m *mockAgentManager) DeleteAgent(ctx context.Context, req *agents.DeleteAg
 
 type mockSessionManager struct {
 	deleted  []string
+	userIDs  []string // session IDs returned for any user
 	sessions map[string]*sessions.Session
 }
 
@@ -431,8 +432,13 @@ func (m *mockSessionManager) GetSession(ctx context.Context, sessionID string) (
 	return nil, assert.AnError
 }
 
+func (m *mockSessionManager) ListUserSessionIDs(ctx context.Context, userID string) ([]string, error) {
+	return m.userIDs, nil
+}
+
 type mockSessionTypeManager struct {
-	types map[string]*sessiontypes.SessionType
+	types     map[string]*sessiontypes.SessionType
+	deleteErr error
 }
 
 func (m *mockSessionTypeManager) RegisterSessionType(ctx context.Context, req *sessiontypes.RegisterSessionTypeRequest) (*sessiontypes.SessionType, error) {
@@ -451,7 +457,7 @@ func (m *mockSessionTypeManager) UpdateSessionType(ctx context.Context, sessionT
 	return nil, nil
 }
 func (m *mockSessionTypeManager) DeleteSessionType(ctx context.Context, sessionTypeID string) error {
-	return nil
+	return m.deleteErr
 }
 
 type mockAgentGroupManager struct {
@@ -483,12 +489,15 @@ func (m *mockAgentGroupManager) IsAgentInGroup(ctx context.Context, agentID, gro
 	return false, nil
 }
 
-type mockUserService struct{}
+type mockUserService struct{ deleted []string }
 
 func (m *mockUserService) CreateUser(ctx context.Context, req *users.CreateUserRequest) (*users.User, error) {
 	return nil, nil
 }
-func (m *mockUserService) DeleteUser(ctx context.Context, userID string) error { return nil }
+func (m *mockUserService) DeleteUser(ctx context.Context, userID string) error {
+	m.deleted = append(m.deleted, userID)
+	return nil
+}
 
 func TestConsoleAPIAuthAndNoKeyLeak(t *testing.T) {
 	gin.SetMode(gin.TestMode)

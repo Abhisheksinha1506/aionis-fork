@@ -271,6 +271,10 @@ These paths start with `/sessions/v1/:sessionId`. They need `agent_id` and `user
 
 Users, agents, agent groups, session types, sessions and monitoring are under `/cluster/v1/`.
 
+- Deleting a session or a user also deletes the stored messages and graph data. For a user, this covers all of the user's sessions.
+- A session type that active sessions still use cannot be deleted. The server returns `409`.
+- The ID of a deleted user or session can be used again.
+
 ### Key scopes
 
 | Scope | Allows |

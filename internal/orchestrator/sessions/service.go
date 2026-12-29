@@ -89,3 +89,11 @@ func (s *SessionService) GetSession(ctx context.Context, sessionID string) (*Ses
 	}
 	return s.store.GetSession(ctx, sessionID)
 }
+
+// ListUserSessionIDs returns the IDs of the user's active sessions
+func (s *SessionService) ListUserSessionIDs(ctx context.Context, userID string) ([]string, error) {
+	if userID == "" {
+		return nil, fmt.Errorf("user_id is required")
+	}
+	return s.store.ListUserSessionIDs(ctx, userID)
+}

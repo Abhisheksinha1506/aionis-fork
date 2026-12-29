@@ -2,12 +2,15 @@ package sessiontypes
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
 	"github.com/aionis-ai/aionis/internal/tenant"
+	"github.com/aionis-ai/aionis/internal/zerrors"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 )
@@ -165,28 +168,47 @@ func (s *PostgresStore) Update(ctx context.Context, sessionTypeID string, update
 	return s.GetByTypeID(ctx, sessionTypeID)
 }
 
-// Delete removes a session type from PostgreSQL
+// Delete removes a session type from PostgreSQL. It returns an ErrConflict error while active sessions use
+// the type, because deleting it would drop those sessions but leave their messages and graph data behind.
 func (s *PostgresStore) Delete(ctx context.Context, sessionTypeID string) error {
 	projectID := tenant.ProjectIDFromContext(ctx)
-	result, err := s.db.NewDelete().
-		Model((*SessionTypeSchema)(nil)).
-		Where("project_id = ? AND id = ?", projectID, sessionTypeID).
-		Exec(ctx)
+	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		// The row lock blocks new sessions of this type, whose foreign key check needs the same row.
+		var lockedID string
+		err := tx.NewSelect().
+			Model((*SessionTypeSchema)(nil)).
+			Column("id").
+			Where("project_id = ? AND id = ?", projectID, sessionTypeID).
+			For("UPDATE").
+			Scan(ctx, &lockedID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return zerrors.NewNotFoundError("session type " + sessionTypeID)
+		}
+		if err != nil {
+			return fmt.Errorf("failed to lock session type: %w", err)
+		}
 
-	if err != nil {
-		return fmt.Errorf("failed to delete session type: %w", err)
-	}
+		inUse, err := tx.NewSelect().
+			Table("sessions").
+			Where("project_id = ? AND session_type_id = ?", projectID, sessionTypeID).
+			Where("deleted_at IS NULL").
+			Exists(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to check sessions of session type: %w", err)
+		}
+		if inUse {
+			return zerrors.NewConflictError(fmt.Sprintf("session type %s has active sessions; delete them first", sessionTypeID))
+		}
 
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
-	}
-
-	if rowsAffected == 0 {
-		return fmt.Errorf("session type with id %s not found", sessionTypeID)
-	}
-
-	return nil
+		_, err = tx.NewDelete().
+			Model((*SessionTypeSchema)(nil)).
+			Where("project_id = ? AND id = ?", projectID, sessionTypeID).
+			Exec(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to delete session type: %w", err)
+		}
+		return nil
+	})
 }
 
 // === In-Memory Store Implementation (keeping for backward compatibility) ===

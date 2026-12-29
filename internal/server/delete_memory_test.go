@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/aionis-ai/aionis/internal/memory"
+	"github.com/aionis-ai/aionis/internal/zerrors"
 )
 
 // storeLikeMemoryService mirrors the Postgres store's limit handling: a negative limit is an error, 0 means all.
@@ -202,6 +203,59 @@ func TestDeleteSession_KeepsSessionWhenContentDeletionFails(t *testing.T) {
 			assert.Equal(t, tc.status, w.Code)
 			assert.Equal(t, tc.deleted, manager.deleted)
 		})
+	}
+}
+
+func TestDeleteUser_DeletesSessionsFirst(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name     string
+		dataErr  error
+		status   int
+		sessions []string
+		users    []string
+	}{
+		{"content deleted", nil, http.StatusOK, []string{"s1", "s2"}, []string{"u1"}},
+		{"graph down", errors.New("neo4j down"), http.StatusInternalServerError, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := &mockSessionManager{userIDs: []string{"s1", "s2"}}
+			userService := &mockUserService{}
+			as := &AppState{
+				MemoryService:  &mockMemoryService{deleteSessionErr: tc.dataErr},
+				SessionService: manager,
+				UserService:    userService,
+				Logger:         zap.NewNop(),
+			}
+			router := gin.New()
+			router.DELETE("/users/:userId", deleteUser(as))
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/users/u1", nil))
+			assert.Equal(t, tc.status, w.Code)
+			assert.Equal(t, tc.sessions, manager.deleted)
+			assert.Equal(t, tc.users, userService.deleted)
+		})
+	}
+}
+
+func TestDeleteSessionType_ReportsReason(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{
+		{nil, http.StatusOK},
+		{zerrors.NewConflictError("session type t1 has active sessions"), http.StatusConflict},
+		{zerrors.NewNotFoundError("session type t1"), http.StatusNotFound},
+		{errors.New("db down"), http.StatusInternalServerError},
+	} {
+		as := &AppState{SessionTypeService: &mockSessionTypeManager{deleteErr: tc.err}, Logger: zap.NewNop()}
+		router := gin.New()
+		router.DELETE("/session-types/:sessionTypeId", deleteSessionType(as))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/session-types/t1", nil))
+		assert.Equal(t, tc.status, w.Code)
+		assert.NotContains(t, w.Body.String(), "db down")
 	}
 }
 

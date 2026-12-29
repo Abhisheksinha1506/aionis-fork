@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/aionis-ai/aionis/internal/orchestrator/sessions"
 	"github.com/aionis-ai/aionis/internal/orchestrator/sessiontypes"
 	"github.com/aionis-ai/aionis/internal/orchestrator/users"
+	"github.com/aionis-ai/aionis/internal/zerrors"
 )
 
 func createSession(as *AppState) gin.HandlerFunc {
@@ -35,7 +37,7 @@ func createSession(as *AppState) gin.HandlerFunc {
 		session, err := as.SessionService.CreateSession(c.Request.Context(), &req)
 		if err != nil {
 			as.Logger.Error("Failed to create session", zap.Error(err))
-			if strings.Contains(err.Error(), "already exists") {
+			if errors.Is(err, zerrors.ErrConflict) || strings.Contains(err.Error(), "already exists") {
 				c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 			} else {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create session"})
@@ -47,6 +49,14 @@ func createSession(as *AppState) gin.HandlerFunc {
 	}
 }
 
+// deleteSessionWithContent deletes a session's graph data and messages, and then the session itself, so a
+// failure leaves the session in place for a retry.
+func (as *AppState) deleteSessionWithContent(ctx context.Context, sessionID string) error {
+	return as.MemoryService.DeleteSessionData(ctx, sessionID, func(ctx context.Context) error {
+		return as.SessionService.DeleteSession(ctx, &sessions.DeleteSessionRequest{SessionID: sessionID})
+	})
+}
+
 func deleteSession(as *AppState) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		sessionID := c.Param("sessionId")
@@ -55,12 +65,7 @@ func deleteSession(as *AppState) gin.HandlerFunc {
 			return
 		}
 
-		req := &sessions.DeleteSessionRequest{SessionID: sessionID}
-		// Delete the stored content first, so a failure leaves the session in place for a retry.
-		err := as.MemoryService.DeleteSessionData(c.Request.Context(), sessionID, func(ctx context.Context) error {
-			return as.SessionService.DeleteSession(ctx, req)
-		})
-		if err != nil {
+		if err := as.deleteSessionWithContent(c.Request.Context(), sessionID); err != nil {
 			as.Logger.Error("Failed to delete session", zap.String("session_id", sessionID), zap.Error(err))
 			if strings.Contains(err.Error(), "not found") {
 				c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -93,7 +98,7 @@ func createUser(as *AppState) gin.HandlerFunc {
 		user, err := as.UserService.CreateUser(c.Request.Context(), &req)
 		if err != nil {
 			as.Logger.Error("Failed to create user", zap.Error(err))
-			if strings.Contains(err.Error(), "user already exists") {
+			if errors.Is(err, zerrors.ErrConflict) || strings.Contains(err.Error(), "user already exists") {
 				c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 				return
 			}
@@ -105,6 +110,8 @@ func createUser(as *AppState) gin.HandlerFunc {
 	}
 }
 
+// deleteUser deletes the user's sessions with their content, and then the user. If a step fails, the user
+// stays in place and the call can be retried.
 func deleteUser(as *AppState) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID := c.Param("userId")
@@ -113,7 +120,22 @@ func deleteUser(as *AppState) gin.HandlerFunc {
 			return
 		}
 
-		if err := as.UserService.DeleteUser(c.Request.Context(), userID); err != nil {
+		ctx := c.Request.Context()
+		sessionIDs, err := as.SessionService.ListUserSessionIDs(ctx, userID)
+		if err != nil {
+			as.Logger.Error("Failed to list user sessions", zap.String("user_id", userID), zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete user"})
+			return
+		}
+		for _, sessionID := range sessionIDs {
+			if err := as.deleteSessionWithContent(ctx, sessionID); err != nil {
+				as.Logger.Error("Failed to delete user session", zap.String("user_id", userID), zap.String("session_id", sessionID), zap.Error(err))
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete user"})
+				return
+			}
+		}
+
+		if err := as.UserService.DeleteUser(ctx, userID); err != nil {
 			as.Logger.Error("Failed to delete user", zap.String("user_id", userID), zap.Error(err))
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete user"})
 			return
@@ -497,7 +519,14 @@ func deleteSessionType(as *AppState) gin.HandlerFunc {
 		sessionTypeID := c.Param("sessionTypeId")
 		if err := as.SessionTypeService.DeleteSessionType(c.Request.Context(), sessionTypeID); err != nil {
 			as.Logger.Error("Failed to delete session type", zap.String("session_type_id", sessionTypeID), zap.Error(err))
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete session type"})
+			switch {
+			case errors.Is(err, zerrors.ErrConflict):
+				c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			case errors.Is(err, zerrors.ErrNotFound):
+				c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			default:
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete session type"})
+			}
 			return
 		}
 

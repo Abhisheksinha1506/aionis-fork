@@ -949,6 +949,7 @@ func (s *KnowledgeMemoryService) getUserIDFromSession(ctx context.Context, sessi
 	var session memory.SessionSchema
 	err := s.db.NewSelect().
 		Model(&session).
+		Where("project_id = ?", tenant.ProjectUUIDFromContext(ctx)).
 		Where("session_id = ?", sessionID).
 		Where("deleted_at IS NULL").
 		Scan(ctx)
@@ -971,6 +972,7 @@ func (s *KnowledgeMemoryService) getCurrentResourceVersion(ctx context.Context, 
 
 	err := s.db.NewSelect().
 		Model(&session).
+		Where("project_id = ?", tenant.ProjectUUIDFromContext(ctx)).
 		Where("session_id = ? AND user_id = ?", resourceID, userID).
 		Where("deleted_at IS NULL").
 		Scan(ctx)
@@ -1018,6 +1020,7 @@ func (s *KnowledgeMemoryService) incrementResourceVersion(ctx context.Context, r
 	result, err := s.db.NewUpdate().
 		Model((*memory.SessionSchema)(nil)).
 		Set("updated_at = ?", time.Now()).
+		Where("project_id = ?", tenant.ProjectUUIDFromContext(ctx)).
 		Where("session_id = ? AND user_id = ?", resourceID, userID).
 		Where("deleted_at IS NULL").
 		Exec(ctx)

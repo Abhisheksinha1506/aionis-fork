@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aionis-ai/aionis/internal/tenant"
+	"github.com/aionis-ai/aionis/internal/zerrors"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 )
@@ -39,8 +40,22 @@ type SessionSchema struct {
 	DeletedAt     *time.Time `bun:"deleted_at,soft_delete,nullzero" json:"deleted_at,omitempty"`
 }
 
-// CreateSession creates a new session
+// CreateSession creates a new session. It returns an ErrConflict error if messages are still stored under the
+// session ID, because the new session would expose them. Versions that deleted sessions without their content
+// left such messages behind.
 func (s *PostgresStore) CreateSession(ctx context.Context, session *Session) error {
+	hasMessages, err := s.db.NewSelect().
+		Table("messages").
+		Where("project_id = ? AND session_id = ?", tenant.ProjectIDFromContext(ctx), session.SessionID).
+		Where("deleted_at IS NULL").
+		Exists(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to check stored messages: %w", err)
+	}
+	if hasMessages {
+		return zerrors.NewConflictError(fmt.Sprintf("messages of an earlier session with id %s are still stored; delete that session first", session.SessionID))
+	}
+
 	schema := &SessionSchema{
 		UUID:          session.UUID.String(),
 		ProjectID:     tenant.ProjectIDFromContext(ctx),
@@ -52,7 +67,7 @@ func (s *PostgresStore) CreateSession(ctx context.Context, session *Session) err
 		UpdatedAt:     session.UpdatedAt,
 	}
 
-	_, err := s.db.NewInsert().
+	_, err = s.db.NewInsert().
 		Model(schema).
 		Exec(ctx)
 	if err != nil {
@@ -111,6 +126,22 @@ func (s *PostgresStore) GetSession(ctx context.Context, sessionID string) (*Sess
 	}
 
 	return schemaToSession(schema), nil
+}
+
+// ListUserSessionIDs returns the IDs of the user's active sessions
+func (s *PostgresStore) ListUserSessionIDs(ctx context.Context, userID string) ([]string, error) {
+	var sessionIDs []string
+	err := s.db.NewSelect().
+		Model((*SessionSchema)(nil)).
+		Column("session_id").
+		Where("project_id = ?", tenant.ProjectIDFromContext(ctx)).
+		Where("user_id = ?", userID).
+		Where("deleted_at IS NULL").
+		Scan(ctx, &sessionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list sessions of user: %w", err)
+	}
+	return sessionIDs, nil
 }
 
 // schemaToSession converts database schema to session model

@@ -86,8 +86,7 @@ CREATE TABLE IF NOT EXISTS users (
     name VARCHAR(255) NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    deleted_at TIMESTAMPTZ NULL,
-    UNIQUE (project_id, user_id)
+    deleted_at TIMESTAMPTZ NULL
 );
 
 -- Agent groups table (project-scoped)
@@ -158,7 +157,6 @@ CREATE TABLE IF NOT EXISTS sessions (
     CONSTRAINT session_id_not_empty CHECK (session_id != ''),
     CONSTRAINT session_user_id_not_empty CHECK (user_id != ''),
     CONSTRAINT session_type_id_not_empty CHECK (session_type_id != ''),
-    UNIQUE (project_id, session_id),
     
     -- Foreign key constraints
     FOREIGN KEY (project_id, session_type_id) REFERENCES session_types(project_id, id) ON DELETE CASCADE
@@ -280,8 +278,15 @@ ALTER TABLE fact_embeddings ADD COLUMN IF NOT EXISTS project_id UUID NOT NULL DE
 
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_user_id_key;
 ALTER TABLE sessions DROP CONSTRAINT IF EXISTS sessions_session_id_key;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_users_project_user_unique ON users(project_id, user_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_project_session_unique ON sessions(project_id, session_id);
+
+-- Only active rows are unique, so the ID of a deleted user or session can be used again. The new indexes
+-- are created before the old constraints are dropped, so duplicates are never possible in between.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_project_user_active ON users(project_id, user_id) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_project_session_active ON sessions(project_id, session_id) WHERE deleted_at IS NULL;
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_project_id_user_id_key;
+ALTER TABLE sessions DROP CONSTRAINT IF EXISTS sessions_project_id_session_id_key;
+DROP INDEX IF EXISTS idx_users_project_user_unique;
+DROP INDEX IF EXISTS idx_sessions_project_session_unique;
 
 -- Make agent, agent group and session type IDs unique per project instead of across all projects.
 -- Runs as one statement, so a failure leaves the old keys in place.
