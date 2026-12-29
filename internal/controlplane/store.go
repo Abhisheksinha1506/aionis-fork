@@ -17,7 +17,7 @@ import (
 type Store interface {
 	CreateOrganizationWithDefaultProject(ctx context.Context, name, ownerEmail, planTier string) (*SignupResult, error)
 	ResolveAPIKey(ctx context.Context, rawKey string) (*ResolvedKey, error)
-	CreateProjectAPIKey(ctx context.Context, projectID, name string, scopes []string) (*APIKeyWithSecret, error)
+	CreateProjectAPIKey(ctx context.Context, projectID, name string, scopes []string, agentID string) (*APIKeyWithSecret, error)
 	RevokeProjectAPIKey(ctx context.Context, projectID, keyID string) error
 	SetProjectSettings(ctx context.Context, projectID, openAIKey, embeddingModel, encryptionSecret string) (*ProjectSettings, error)
 	GetProjectSettings(ctx context.Context, projectID, encryptionSecret string) (*ProjectSettings, error)
@@ -156,11 +156,12 @@ func (s *PostgresStore) ResolveAPIKey(ctx context.Context, rawKey string) (*Reso
 		OrgID     uuid.UUID `bun:"org_id"`
 		PlanTier  string    `bun:"plan_tier"`
 		Scopes    []string  `bun:"scopes,type:jsonb"`
+		AgentID   string    `bun:"agent_id"`
 	}
 
 	err := s.db.NewSelect().
 		TableExpr("project_api_keys AS pak").
-		ColumnExpr("pak.id AS key_id, pak.project_id AS project_id, p.org_id AS org_id, o.plan_tier AS plan_tier, pak.scopes AS scopes").
+		ColumnExpr("pak.id AS key_id, pak.project_id AS project_id, p.org_id AS org_id, o.plan_tier AS plan_tier, pak.scopes AS scopes, COALESCE(pak.agent_id, '') AS agent_id").
 		Join("JOIN projects AS p ON p.id = pak.project_id").
 		Join("JOIN organizations AS o ON o.id = p.org_id").
 		Where("pak.key_hash = ?", keyHash).
@@ -191,11 +192,13 @@ func (s *PostgresStore) ResolveAPIKey(ctx context.Context, rawKey string) (*Reso
 		ProjectID: row.ProjectID.String(),
 		PlanTier:  row.PlanTier,
 		Scopes:    row.Scopes,
+		AgentID:   row.AgentID,
 	}, nil
 }
 
-// CreateProjectAPIKey generates and persists a new API key for an existing project.
-func (s *PostgresStore) CreateProjectAPIKey(ctx context.Context, projectID, name string, scopes []string) (*APIKeyWithSecret, error) {
+// CreateProjectAPIKey generates and persists a new API key for an existing project. A non-empty agentID
+// limits the key to that agent.
+func (s *PostgresStore) CreateProjectAPIKey(ctx context.Context, projectID, name string, scopes []string, agentID string) (*APIKeyWithSecret, error) {
 	projUUID, err := uuid.Parse(strings.TrimSpace(projectID))
 	if err != nil {
 		return nil, fmt.Errorf("invalid project_id: %w", err)
@@ -207,6 +210,9 @@ func (s *PostgresStore) CreateProjectAPIKey(ctx context.Context, projectID, name
 		scopes = []string{ScopeSessionRW}
 	}
 	if err := ValidateScopes(scopes); err != nil {
+		return nil, err
+	}
+	if err := ValidateAgentBinding(agentID, scopes); err != nil {
 		return nil, err
 	}
 
@@ -222,6 +228,7 @@ func (s *PostgresStore) CreateProjectAPIKey(ctx context.Context, projectID, name
 		KeyHash:   keyHash,
 		Name:      strings.TrimSpace(name),
 		Scopes:    scopes,
+		AgentID:   agentID,
 		CreatedAt: time.Now().UTC(),
 	}
 

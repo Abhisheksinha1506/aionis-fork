@@ -284,6 +284,12 @@ Users, agents, agent groups, session types, sessions and monitoring are under `/
 
 The signup key has both scopes. Give agents a key with only `session:rw`.
 
+A `session:rw` key can act as any agent in its project, because the request names the agent. To limit a key to one agent, add `agent_id` when you create it. Other agents then get `403`. A key with `agent_id` cannot have `cluster:admin`.
+
+```bash
+api POST /control/v1/api-keys '{"name":"researcher key","agent_id":"researcher"}'
+```
+
 <details>
 <summary><strong>Single-tenant servers: use the cluster key</strong></summary>
 

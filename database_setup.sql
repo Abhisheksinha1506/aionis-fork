@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS project_api_keys (
     key_hash VARCHAR(128) NOT NULL UNIQUE,
     name VARCHAR(255) NOT NULL,
     scopes JSONB NOT NULL DEFAULT '["session:rw"]'::jsonb,
+    agent_id VARCHAR(255) NULL, -- the only agent this key may act as; NULL allows every agent of the project
     last_used_at TIMESTAMPTZ NULL,
     revoked_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -264,6 +265,7 @@ ALTER TABLE organizations ADD COLUMN IF NOT EXISTS billing_subscription_id VARCH
 ALTER TABLE organizations ADD COLUMN IF NOT EXISTS billing_status VARCHAR(50) NULL;
 ALTER TABLE organizations ADD COLUMN IF NOT EXISTS current_period_end TIMESTAMPTZ NULL;
 ALTER TABLE project_api_keys ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ NULL;
+ALTER TABLE project_api_keys ADD COLUMN IF NOT EXISTS agent_id VARCHAR(255) NULL;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS embedding_model VARCHAR(255) NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS project_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001';
 ALTER TABLE agent_groups ADD COLUMN IF NOT EXISTS project_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001';
