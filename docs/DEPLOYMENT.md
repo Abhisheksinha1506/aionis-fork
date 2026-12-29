@@ -100,6 +100,11 @@ Check these changes before upgrading:
 - Deleting a session type returns 409 while active sessions use it. Delete those sessions first.
 - The ID of a deleted user or session can be used again. Creating a session now needs the worker and Neo4j to be running, because it clears old graph data stored under that ID.
 - New session IDs cannot start or end with spaces, or start with the project ID. The server returns 400.
+- The worker now reports unhealthy, and the server does not start, when the embedding model cannot be loaded. Earlier versions stored random vectors instead. Those messages are found by their words only.
+- `embedding_model` in the project settings now takes effect. It accepts `text-embedding-3-small` and `text-embedding-3-large`. If you already set the large model, messages embedded before the upgrade are found by their words only.
+- An OpenAI key stored for the default project is now used.
+- Search text is no longer logged. Earlier versions stored it in `agent_interaction_logs`, in the `query_params` field.
+- The MCP transport name `streamable-http` is gone. It ran the SSE transport, so use `sse`.
 - API keys can be bound to one agent with `agent_id`. Existing keys stay unbound and work as before.
 - Message and episode quotas now also apply to `POST` and `PUT /knowledge/`. A project at its message limit gets 402 there until it deletes messages.
 - Stripe events that do not change a subscription no longer change the plan. Organizations that a completed checkout moved to `free` by mistake stay there until Stripe sends the next subscription event.

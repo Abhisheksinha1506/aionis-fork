@@ -280,7 +280,6 @@ func (s *PostgresStore) SetProjectSettings(ctx context.Context, projectID, openA
 	}
 
 	var encryptedPtr *string
-	hasKey := false
 	if trimmedKey := strings.TrimSpace(openAIKey); trimmedKey != "" {
 		aesKey, err := DeriveAES256Key(encryptionSecret)
 		if err != nil {
@@ -291,7 +290,6 @@ func (s *PostgresStore) SetProjectSettings(ctx context.Context, projectID, openA
 			return nil, err
 		}
 		encryptedPtr = &enc
-		hasKey = true
 	}
 
 	var modelPtr *string
@@ -312,12 +310,8 @@ func (s *PostgresStore) SetProjectSettings(ctx context.Context, projectID, openA
 		return nil, fmt.Errorf("failed to save project settings: %w", err)
 	}
 
-	return &ProjectSettings{
-		ProjectID:      projUUID.String(),
-		HasOpenAIKey:   hasKey,
-		EmbeddingModel: strings.TrimSpace(embeddingModel),
-		UpdatedAt:      now,
-	}, nil
+	// Read the row back, because values that were not sent keep their stored value.
+	return s.GetProjectSettings(ctx, projectID, "")
 }
 
 // GetProjectSettings retrieves masked settings (and optionally decrypts the OpenAI key for internal use).

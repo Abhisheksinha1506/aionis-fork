@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -39,6 +40,25 @@ func extractAuthToken(authHeader string) string {
 	return ""
 }
 
+// withEmbeddingSettings stores the project's OpenAI key and embedding model in ctx. headerKey, the key sent with
+// the request, takes the place of the stored key. Without either key the local model is used.
+func withEmbeddingSettings(ctx context.Context, as *AppState, projectID, headerKey string) context.Context {
+	ctx = tenant.WithOpenAIKey(ctx, headerKey)
+	if as == nil || as.ControlPlane == nil {
+		return ctx
+	}
+	settings, err := as.ControlPlane.GetProjectSettings(ctx, projectID, config.Auth().EncryptionKey)
+	if err != nil {
+		as.Logger.Warn("Failed to load project embedding settings", zap.String("project_id", projectID), zap.Error(err))
+		return ctx
+	}
+	ctx = tenant.WithEmbeddingModel(ctx, settings.EmbeddingModel)
+	if tenant.OpenAIKeyFromContext(ctx) == "" {
+		ctx = tenant.WithOpenAIKey(ctx, settings.DecryptedOpenAIKey)
+	}
+	return ctx
+}
+
 func setTenantContext(c *gin.Context, as *AppState, orgID, projectID, planTier string, scopes []string) {
 	c.Set(ginContextOrgIDKey, orgID)
 	c.Set(tenant.GinContextProjectKey, projectID)
@@ -46,14 +66,9 @@ func setTenantContext(c *gin.Context, as *AppState, orgID, projectID, planTier s
 	c.Set(ginContextScopesKey, scopes)
 
 	ctx := tenant.WithProjectID(c.Request.Context(), projectID)
-	if byokKey := strings.TrimSpace(c.GetHeader("X-OpenAI-API-Key")); byokKey != "" {
-		ctx = tenant.WithOpenAIKey(ctx, byokKey)
-	} else if as != nil && as.ControlPlane != nil && projectID != tenant.DefaultProjectID {
-		if encKey := config.Auth().EncryptionKey; encKey != "" {
-			if settings, err := as.ControlPlane.GetProjectSettings(ctx, projectID, encKey); err == nil && settings.DecryptedOpenAIKey != "" {
-				ctx = tenant.WithOpenAIKey(ctx, settings.DecryptedOpenAIKey)
-			}
-		}
+	// Only session endpoints create embeddings.
+	if IsAgentOnlyEndpoint(c.Request.URL.Path, c.Request.Method) {
+		ctx = withEmbeddingSettings(ctx, as, projectID, c.GetHeader("X-OpenAI-API-Key"))
 	}
 	c.Request = c.Request.WithContext(ctx)
 }
@@ -467,6 +482,28 @@ func (as *AppState) ValidateAgentAccess(ctx context.Context, agentID, userID, se
 	return nil
 }
 
+// redactSearchText returns the URL's query string without the text of a search, which is user content.
+func redactSearchText(u *url.URL) string {
+	values := u.Query()
+	for _, name := range []string{"query", "q"} {
+		if values.Has(name) {
+			values.Set(name, "REDACTED")
+		}
+	}
+	return values.Encode()
+}
+
+// accessLogFormatter writes the same line as gin's default logger, without colors and search text.
+func accessLogFormatter(param gin.LogFormatterParams) string {
+	path := param.Request.URL.Path
+	if query := redactSearchText(param.Request.URL); query != "" {
+		path += "?" + query
+	}
+	return fmt.Sprintf("[GIN] %v | %3d | %13v | %15s | %-7s %#v\n%s",
+		param.TimeStamp.Format("2006/01/02 - 15:04:05"),
+		param.StatusCode, param.Latency, param.ClientIP, param.Method, path, param.ErrorMessage)
+}
+
 // InteractionLoggingMiddleware logs all agent interactions and increments project_usage_daily counters.
 func InteractionLoggingMiddleware(as *AppState) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -514,7 +551,7 @@ func InteractionLoggingMiddleware(as *AppState) gin.HandlerFunc {
 			RequestData: map[string]interface{}{
 				"status_code":      statusCode,
 				"response_time_ms": time.Since(startTime).Milliseconds(),
-				"query_params":     c.Request.URL.RawQuery,
+				"query_params":     redactSearchText(c.Request.URL),
 			},
 		}
 

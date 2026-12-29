@@ -297,7 +297,6 @@ func searchKnowledge(as *AppState) gin.HandlerFunc {
 		as.Logger.Debug("Knowledge search completed",
 			zap.String("session_id", sessionID),
 			zap.String("agent_id", queryParams.AgentID),
-			zap.String("query", queryParams.Query),
 			zap.Int("results_count", results.TotalCount))
 
 		c.JSON(http.StatusOK, results)

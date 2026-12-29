@@ -34,7 +34,7 @@ Aionis is a self-hosted server that stores conversation memory for your agents. 
 | Feature | What it does |
 | :--- | :--- |
 | **Search by meaning** | Finds messages by words or by meaning, across every agent in a session. |
-| **Knowledge graph** | Extracts entities and relationships from messages into Neo4j, and returns them as facts. |
+| **Knowledge graph** | Finds names and other entities in messages with fixed rules, stores them in Neo4j, and returns the sentences about them as facts. Search does not follow relationships between entities. |
 | **Agent permissions** | Each agent has create, read, update and delete rights. Groups decide which sessions it can join. |
 | **Separate tenants** | Every project has its own data, API keys, rate limits and quotas. |
 | **MCP gateway** | Gives MCP clients eight memory and knowledge tools. |
@@ -353,6 +353,7 @@ Set these as environment variables, or use a YAML file based on [aionis.yaml.exa
 | `AIONIS_STRIPE_WEBHOOK_SECRET` | None | Checks Stripe webhooks |
 | `AIONIS_RAZORPAY_WEBHOOK_SECRET` | None | Checks Razorpay webhooks |
 | `AIONIS_API_KEY` | None | Key for the local `stdio` MCP server. The gateway ignores it |
+| `AIONIS_ALLOW_MOCK_EMBEDDINGS` | `false` | Tests only. Lets the worker run without an embedding model. Search by meaning then returns random matches |
 | `AIONIS_ALLOW_DEFAULT_AUTH` | `false` | Local development only. Allows the default cluster key, no worker secret, and session calls without a key |
 
 </details>

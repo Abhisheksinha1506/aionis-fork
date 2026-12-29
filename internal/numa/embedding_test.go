@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/aionis-ai/aionis/internal/tenant"
 )
 
 func TestSentenceTransformersEmbeddingService_Success(t *testing.T) {
@@ -139,4 +141,22 @@ func TestEmbed_NamesTheModelThatProducedTheVectors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "mock", batch.Model)
 	assert.Len(t, batch.Vectors, 1)
+}
+
+func TestDynamicEmbeddingService_UsesTheProjectModel(t *testing.T) {
+	fallback := NewLocalEmbeddingService(384)
+	svc := NewDynamicEmbeddingService(fallback, 384)
+	assert.Same(t, fallback, svc.serviceFor(tenant.WithEmbeddingModel(context.Background(), "text-embedding-3-large")), "no key")
+
+	withKey := tenant.WithOpenAIKey(context.Background(), "test-key")
+	for model, want := range map[string]string{
+		"":                       "text-embedding-3-small",
+		"text-embedding-3-large": "text-embedding-3-large",
+		"text-embedding-ada-002": "text-embedding-3-small", // cannot return 384 dimensions
+	} {
+		got, ok := svc.serviceFor(tenant.WithEmbeddingModel(withKey, model)).(*OpenAIEmbeddingService)
+		require.True(t, ok)
+		assert.Equal(t, want, got.model)
+		assert.Equal(t, 384, got.dimension)
+	}
 }

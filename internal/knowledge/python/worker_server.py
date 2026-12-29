@@ -5,6 +5,8 @@ Loads the sentence-transformers embedding model and Neo4j driver once at startup
 eliminating per-request Python subprocess spawning.
 """
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import hmac
 import logging
@@ -40,9 +42,13 @@ logging.basicConfig(
 logger = logging.getLogger("aionis-worker")
 
 
+def _enabled(name: str) -> bool:
+    return _env(name).lower() in ("1", "t", "true")
+
+
 def _secret_optional() -> bool:
     """Report whether the operator opted in to running without a worker secret (local development)."""
-    return any(_env(name).lower() in ("1", "t", "true") for name in ("ALLOW_DEFAULT_AUTH", "DEV_MODE"))
+    return any(_enabled(name) for name in ("ALLOW_DEFAULT_AUTH", "DEV_MODE"))
 
 
 def _is_authorized(auth_header: str) -> bool:
@@ -104,6 +110,22 @@ class WorkerState:
 
 state = WorkerState()
 
+# The model runs outside the event loop, so a long batch does not hold up other requests. One thread only:
+# the model's tokenizer is not safe for concurrent use.
+_embedding_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="embedding")
+
+
+def _embedding_error() -> Optional[str]:
+    """Return why embeddings cannot be produced, or None. Mock vectors have no meaning, so they need opt-in."""
+    if state.embedding_service is None:
+        return "embedding service not initialized"
+    if state.embedding_service.active_model == "mock" and not _enabled("ALLOW_MOCK_EMBEDDINGS"):
+        return (
+            f"embedding model {state.embedding_service.model_name} is not loaded; check the worker log and restart "
+            "the worker, or set AIONIS_ALLOW_MOCK_EMBEDDINGS=true for tests without a model"
+        )
+    return None
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -156,11 +178,9 @@ async def require_worker_secret(request: Request, call_next):
 
 @app.get("/health")
 async def health() -> JSONResponse:
-    if state.embedding_service is None:
-        return JSONResponse(
-            status_code=503,
-            content={"status": "unhealthy", "error": "embedding service not initialized"},
-        )
+    embedding_error = _embedding_error()
+    if embedding_error:
+        return JSONResponse(status_code=503, content={"status": "unhealthy", "error": embedding_error})
     if not state.neo4j_ready or state.knowledge_service is None:
         return JSONResponse(
             status_code=503,
@@ -173,7 +193,7 @@ async def health() -> JSONResponse:
         status_code=200,
         content={
             "status": "healthy",
-            "embedding_model": state.embedding_service.model_name,
+            "embedding_model": state.embedding_service.active_model,
             "neo4j_connected": True,
         },
     )
@@ -181,9 +201,12 @@ async def health() -> JSONResponse:
 
 @app.post("/embed", response_model=EmbedResponse)
 async def embed(req: EmbedRequest) -> EmbedResponse:
-    if state.embedding_service is None:
-        raise HTTPException(status_code=503, detail="Embedding service not initialized")
-    embeddings = state.embedding_service.generate_embeddings(req.texts)
+    embedding_error = _embedding_error()
+    if embedding_error:
+        raise HTTPException(status_code=503, detail=embedding_error)
+    embeddings = await asyncio.get_running_loop().run_in_executor(
+        _embedding_executor, state.embedding_service.generate_embeddings, req.texts
+    )
     return EmbedResponse(embeddings=embeddings, model=state.embedding_service.active_model)
 
 

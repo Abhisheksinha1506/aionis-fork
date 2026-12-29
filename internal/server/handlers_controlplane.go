@@ -10,6 +10,7 @@ import (
 	"github.com/aionis-ai/aionis/internal/config"
 	"github.com/aionis-ai/aionis/internal/controlplane"
 	"github.com/aionis-ai/aionis/internal/metering"
+	"github.com/aionis-ai/aionis/internal/numa"
 	"github.com/aionis-ai/aionis/internal/tenant"
 )
 
@@ -224,12 +225,17 @@ func putProjectSettingsHandler(as *AppState) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+		model := strings.TrimSpace(req.EmbeddingModel)
+		if model != "" && !numa.IsSupportedOpenAIModel(model) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "embedding_model must be one of: " + strings.Join(numa.SupportedOpenAIModels, ", ")})
+			return
+		}
 		projectID := tenant.ProjectIDFromContext(c.Request.Context())
 		settings, err := as.ControlPlane.SetProjectSettings(
 			c.Request.Context(),
 			projectID,
 			req.OpenAIAPIKey,
-			req.EmbeddingModel,
+			model,
 			config.Auth().EncryptionKey,
 		)
 		if err != nil {

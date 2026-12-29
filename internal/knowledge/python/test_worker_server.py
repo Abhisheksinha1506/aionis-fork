@@ -1,14 +1,19 @@
+import asyncio
 import os
+import threading
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 from fastapi.testclient import TestClient
 
 from internal.knowledge.python import worker_server
 
 
 SECRET = "test-worker-secret"
-AUTH_VARS = ("AIONIS_WORKER_SECRET", "AIONIS_ALLOW_DEFAULT_AUTH", "AIONIS_DEV_MODE")
+AUTH_VARS = (
+    "AIONIS_WORKER_SECRET", "AIONIS_ALLOW_DEFAULT_AUTH", "AIONIS_DEV_MODE", "AIONIS_ALLOW_MOCK_EMBEDDINGS",
+)
 
 
 def auth_env(**overrides):
@@ -29,7 +34,7 @@ class TestWorkerServer(unittest.TestCase):
 
         mock_emb = MagicMock()
         mock_emb.model_name = "all-MiniLM-L6-v2"
-        mock_emb.active_model = "mock"
+        mock_emb.active_model = "all-MiniLM-L6-v2"
         mock_emb.generate_embeddings.return_value = [[0.1] * 384]
 
         mock_kg = MagicMock()
@@ -70,7 +75,7 @@ class TestWorkerServer(unittest.TestCase):
         emb_resp = self.client.post("/embed", json={"texts": ["hello world"]})
         self.assertEqual(emb_resp.status_code, 200)
         self.assertEqual(len(emb_resp.json()["embeddings"][0]), 384)
-        self.assertEqual(emb_resp.json()["model"], "mock")
+        self.assertEqual(emb_resp.json()["model"], "all-MiniLM-L6-v2")
 
         ep_resp = self.client.post("/knowledge/add-episode", json={
             "name": "ep",
@@ -87,6 +92,44 @@ class TestWorkerServer(unittest.TestCase):
         eps_resp = self.client.post("/knowledge/episodes", json={"group_ids": ["proj:sess"], "last_n": 5})
         self.assertEqual(eps_resp.status_code, 200)
         self.assertEqual(eps_resp.json()["count"], 0)
+
+    def test_mock_embeddings_need_opt_in(self):
+        worker_server.state.embedding_service.active_model = "mock"
+        health = self.client.get("/health")
+        self.assertEqual(health.status_code, 503)
+        self.assertIn("is not loaded", health.json()["error"])
+        self.assertEqual(self.client.post("/embed", json={"texts": ["hello"]}).status_code, 503)
+        worker_server.state.embedding_service.generate_embeddings.assert_not_called()
+
+        with auth_env(AIONIS_WORKER_SECRET=SECRET, AIONIS_ALLOW_MOCK_EMBEDDINGS="true"):
+            self.assertEqual(self.client.get("/health").json()["embedding_model"], "mock")
+            self.assertEqual(self.client.post("/embed", json={"texts": ["hello"]}).json()["model"], "mock")
+
+    def test_embedding_does_not_block_other_requests(self):
+        started, release = threading.Event(), threading.Event()
+
+        def slow_embeddings(texts):
+            started.set()
+            release.wait(5)
+            return [[0.1] * 384 for _ in texts]
+
+        worker_server.state.embedding_service.generate_embeddings.side_effect = slow_embeddings
+
+        async def run():
+            transport = httpx.ASGITransport(app=worker_server.app)
+            headers = {"Authorization": f"Bearer {SECRET}"}
+            async with httpx.AsyncClient(transport=transport, base_url="http://worker", headers=headers) as client:
+                embedding = asyncio.create_task(client.post("/embed", json={"texts": ["slow"]}))
+                try:
+                    while not started.is_set():
+                        await asyncio.sleep(0.01)
+                    health = await client.get("/health")
+                    self.assertFalse(embedding.done(), "the health check waited for the embedding")
+                finally:
+                    release.set()
+                return health.status_code, (await embedding).status_code
+
+        self.assertEqual(asyncio.run(asyncio.wait_for(run(), 10)), (200, 200))
 
     def test_delete_messages_route(self):
         body = {"group_id": "proj:sess", "agent_id": "a1", "message_uuids": ["m1"], "source_description": "src"}

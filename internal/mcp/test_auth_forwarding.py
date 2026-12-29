@@ -69,8 +69,7 @@ class TestMCPAuthForwarding(unittest.TestCase):
 
         with patch.dict(os.environ, {"AIONIS_API_KEY": "aionis_live_own"}):
             self.assertEqual(asyncio.run(auth_header("stdio")), "Bearer aionis_live_own")
-            for transport in ("sse", "streamable-http"):
-                self.assertEqual(asyncio.run(auth_header(transport)), "")
+            self.assertEqual(asyncio.run(auth_header("sse")), "")
 
 
 if __name__ == "__main__":
