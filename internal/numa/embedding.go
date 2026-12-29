@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -462,6 +463,17 @@ func NewEmbeddingService(config EmbeddingServiceConfig) (EmbeddingService, error
 	}
 }
 
+// defaultOpenAIModel is used for projects that have an OpenAI key but no embedding model.
+const defaultOpenAIModel = "text-embedding-3-small"
+
+// SupportedOpenAIModels lists the OpenAI models that can return vectors of the stored size.
+var SupportedOpenAIModels = []string{defaultOpenAIModel, "text-embedding-3-large"}
+
+// IsSupportedOpenAIModel reports whether model is one of SupportedOpenAIModels.
+func IsSupportedOpenAIModel(model string) bool {
+	return slices.Contains(SupportedOpenAIModels, model)
+}
+
 // DynamicEmbeddingService routes embedding requests to OpenAI when a per-request BYOK key
 // is present in ctx (via tenant.OpenAIKeyFromContext), and otherwise falls back to the local worker.
 type DynamicEmbeddingService struct {
@@ -483,32 +495,33 @@ func NewDynamicEmbeddingService(fallback EmbeddingService, dimension int) *Dynam
 	}
 }
 
-func (d *DynamicEmbeddingService) GenerateEmbedding(ctx context.Context, text string) ([]float32, error) {
-	if key := tenant.OpenAIKeyFromContext(ctx); key != "" {
-		svc := NewOpenAIEmbeddingService(key, "text-embedding-3-small")
-		svc.dimension = d.dimension
-		return svc.GenerateEmbedding(ctx, text)
+// serviceFor returns an OpenAI service with the project's model if ctx has a key, and the fallback otherwise.
+func (d *DynamicEmbeddingService) serviceFor(ctx context.Context) EmbeddingService {
+	key := tenant.OpenAIKeyFromContext(ctx)
+	if key == "" {
+		return d.fallback
 	}
-	return d.fallback.GenerateEmbedding(ctx, text)
+	model := tenant.EmbeddingModelFromContext(ctx)
+	if !IsSupportedOpenAIModel(model) {
+		// Nothing is configured, or a value stored before models were checked.
+		model = defaultOpenAIModel
+	}
+	svc := NewOpenAIEmbeddingService(key, model)
+	svc.dimension = d.dimension
+	return svc
+}
+
+func (d *DynamicEmbeddingService) GenerateEmbedding(ctx context.Context, text string) ([]float32, error) {
+	return d.serviceFor(ctx).GenerateEmbedding(ctx, text)
 }
 
 func (d *DynamicEmbeddingService) GenerateEmbeddings(ctx context.Context, texts []string) ([][]float32, error) {
-	if key := tenant.OpenAIKeyFromContext(ctx); key != "" {
-		svc := NewOpenAIEmbeddingService(key, "text-embedding-3-small")
-		svc.dimension = d.dimension
-		return svc.GenerateEmbeddings(ctx, texts)
-	}
-	return d.fallback.GenerateEmbeddings(ctx, texts)
+	return d.serviceFor(ctx).GenerateEmbeddings(ctx, texts)
 }
 
 // Embed implements EmbeddingService with the same routing as GenerateEmbeddings.
 func (d *DynamicEmbeddingService) Embed(ctx context.Context, texts []string) (*EmbeddingBatch, error) {
-	if key := tenant.OpenAIKeyFromContext(ctx); key != "" {
-		svc := NewOpenAIEmbeddingService(key, "text-embedding-3-small")
-		svc.dimension = d.dimension
-		return svc.Embed(ctx, texts)
-	}
-	return d.fallback.Embed(ctx, texts)
+	return d.serviceFor(ctx).Embed(ctx, texts)
 }
 
 func (d *DynamicEmbeddingService) GetDimension() int {

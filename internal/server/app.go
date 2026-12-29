@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -178,7 +179,7 @@ func SetupRouter(as *AppState) *gin.Engine {
 		maxRequestSize = as.Config.Common.Http.MaxRequestSize
 	}
 	router.Use(cors.New(NewCORSConfig(allowOrigins)))
-	router.Use(gin.Logger())
+	router.Use(gin.LoggerWithFormatter(accessLogFormatter))
 	router.Use(gin.Recovery())
 	router.Use(RequestSizeMiddleware(maxRequestSize))
 
@@ -348,11 +349,10 @@ func StartMCPServer(as *AppState) error {
 		zap.String("python_path", mcpConfig.PythonPath),
 		zap.Int("port", mcpConfig.Port))
 
-	cmd := exec.Command(mcpConfig.PythonPath, "-m", "internal.mcp.server")
+	cmd := exec.Command(mcpConfig.PythonPath, "-m", "internal.mcp.server",
+		"--transport", "sse", "--port", strconv.Itoa(mcpConfig.Port))
 	httpConfig := config.Http()
 	cmd.Env = append(os.Environ(),
-		fmt.Sprintf("AIONIS_BASE_URL=http://localhost:%d", httpConfig.Port),
-		fmt.Sprintf("AIONIS_TIMEOUT=%d", mcpConfig.Timeout),
 		fmt.Sprintf("AIONIS_BASE_URL=http://localhost:%d", httpConfig.Port),
 		fmt.Sprintf("AIONIS_TIMEOUT=%d", mcpConfig.Timeout),
 		fmt.Sprintf("MCP_LOG_LEVEL=%s", mcpConfig.LogLevel),

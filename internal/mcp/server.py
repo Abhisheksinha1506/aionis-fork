@@ -125,7 +125,7 @@ class AionisMCPServer:
                 )]
     
     async def run(self, transport: str = "stdio", host: str = "0.0.0.0", port: int = 8092):
-        """Run the MCP server using stdio, sse, or streamable-http transport."""
+        """Run the MCP server using the stdio or sse transport."""
         logger.info("Starting Aionis MCP Server (transport=%s)...", transport)
 
         try:
@@ -145,7 +145,7 @@ class AionisMCPServer:
                             )
                         )
                     )
-            elif transport in ("sse", "streamable-http"):
+            elif transport == "sse":
                 await self._run_http_gateway(host=host, port=port)
             else:
                 raise ValueError(f"Unsupported transport: {transport}")
@@ -228,7 +228,7 @@ async def main():
     parser = argparse.ArgumentParser(description="Aionis MCP Server")
     parser.add_argument(
         "--transport",
-        choices=["stdio", "sse", "streamable-http"],
+        choices=["stdio", "sse"],
         default=os.getenv("AIONIS_MCP_TRANSPORT") or os.getenv("AIONIS_MCP_TRANSPORT") or "stdio",
         help="MCP transport mode",
     )

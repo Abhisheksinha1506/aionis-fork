@@ -105,6 +105,17 @@ func (s *SessionTypeService) UpdateSessionType(ctx context.Context, sessionTypeI
 	case "agent_groups":
 		if agentGroups, ok := newValue.([]string); ok {
 			sessionType.AgentGroups = agentGroups
+		} else if values, ok := newValue.([]interface{}); ok {
+			// JSON arrays decode to []interface{}
+			agentGroups := make([]string, len(values))
+			for i, value := range values {
+				agentGroup, ok := value.(string)
+				if !ok {
+					return nil, fmt.Errorf("invalid agent_groups value - all elements must be strings")
+				}
+				agentGroups[i] = agentGroup
+			}
+			sessionType.AgentGroups = agentGroups
 		} else {
 			return nil, fmt.Errorf("invalid agent_groups value")
 		}

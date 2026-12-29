@@ -19,6 +19,7 @@ const GinContextProjectKey = "aionis_project_id"
 
 type contextKey struct{}
 type openAIKeyContextKey struct{}
+type embeddingModelContextKey struct{}
 type sessionUserContextKey struct{}
 
 // WithOpenAIKey stores a per-request BYOK OpenAI API key in ctx.
@@ -39,6 +40,17 @@ func OpenAIKeyFromContext(ctx context.Context) string {
 		return strings.TrimSpace(v)
 	}
 	return ""
+}
+
+// WithEmbeddingModel stores the OpenAI embedding model configured for the project.
+func WithEmbeddingModel(ctx context.Context, model string) context.Context {
+	return context.WithValue(ctx, embeddingModelContextKey{}, strings.TrimSpace(model))
+}
+
+// EmbeddingModelFromContext returns the model stored by WithEmbeddingModel, or "".
+func EmbeddingModelFromContext(ctx context.Context) string {
+	model, _ := ctx.Value(embeddingModelContextKey{}).(string)
+	return model
 }
 
 // WithSessionUser stores the user that the request was authorized as for its session.
