@@ -98,7 +98,7 @@ export function Hero() {
                 <span className="h-3 w-3 rounded-full bg-[#27C93F]/80" />
               </div>
               <span className="font-mono text-xs text-muted">
-                aionis — multi-agent session demo
+                aionis multi-agent session demo
               </span>
               <span className="rounded border border-border bg-surface px-2 py-0.5 font-mono text-[11px] text-teal-accent">
                 :8080 · :8092
@@ -111,13 +111,14 @@ export function Hero() {
                 loop
                 muted
                 playsInline
-                aria-label="Animated demonstration of Aionis multi-agent collaboration: one agent stores session memories and extracted facts while another agent queries and retrieves them."
+                poster="/demo-poster.jpg"
+                aria-label="Aionis demo: a researcher agent stores three messages in a shared session. A writer agent searches for release date and finds the message The launch moved to 14 March. The writer has read-only access, so its attempt to store a message is refused."
                 className="h-full w-full object-cover"
               >
                 <source src="/demo.mp4" type="video/mp4" />
                 <img
                   src="/demo.gif"
-                  alt="Animated demonstration of Aionis multi-agent collaboration: one agent stores session memories and extracted facts while another agent queries and retrieves them."
+                  alt="Aionis demo: a researcher agent stores three messages in a shared session. A writer agent searches for release date and finds the message The launch moved to 14 March. The writer has read-only access, so its attempt to store a message is refused."
                   className="h-full w-full object-cover"
                 />
               </video>
@@ -125,9 +126,9 @@ export function Hero() {
           </div>
 
           <p className="mt-3 text-center text-xs text-muted sm:text-sm">
-            Live workflow: an agent writes conversation context to a shared session, Aionis indexes embeddings in{" "}
-            <span className="font-mono text-cream/90">pgvector</span> and extracts entities into{" "}
-            <span className="font-mono text-cream/90">Neo4j</span>, and collaborator agents retrieve matching messages and graph facts.
+            The messages, scores and error come from a real Aionis server. Messages are embedded in{" "}
+            <span className="font-mono text-cream/90">pgvector</span>, and entities go to{" "}
+            <span className="font-mono text-cream/90">Neo4j</span>.
           </p>
         </div>
       </div>
