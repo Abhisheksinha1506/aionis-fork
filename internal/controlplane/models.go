@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +48,24 @@ func ValidateScopes(scopes []string) error {
 	return nil
 }
 
+// maxAgentIDLength is the size of the agent_id column.
+const maxAgentIDLength = 255
+
+// ValidateAgentBinding returns an error if a key with these scopes cannot be bound to agentID. An empty
+// agentID means the key is not bound. An admin key cannot be bound, because it could create an unbound key.
+func ValidateAgentBinding(agentID string, scopes []string) error {
+	if agentID == "" {
+		return nil
+	}
+	if len(agentID) > maxAgentIDLength {
+		return fmt.Errorf("agent_id is too long (max %d bytes)", maxAgentIDLength)
+	}
+	if slices.Contains(scopes, ScopeClusterAdmin) {
+		return fmt.Errorf("a key with agent_id cannot have the %q scope", ScopeClusterAdmin)
+	}
+	return nil
+}
+
 // Organization represents a tenant organization.
 type Organization struct {
 	bun.BaseModel `bun:"table:organizations,alias:o"`
@@ -82,6 +101,7 @@ type ProjectAPIKey struct {
 	KeyHash    string     `bun:"key_hash,notnull,unique" json:"-"`
 	Name       string     `bun:"name,notnull" json:"name"`
 	Scopes     []string   `bun:"scopes,type:jsonb,notnull" json:"scopes"`
+	AgentID    string     `bun:"agent_id,nullzero" json:"agent_id,omitempty"`
 	LastUsedAt *time.Time `bun:"last_used_at" json:"last_used_at,omitempty"`
 	RevokedAt  *time.Time `bun:"revoked_at" json:"revoked_at,omitempty"`
 	CreatedAt  time.Time  `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
@@ -94,6 +114,7 @@ type ResolvedKey struct {
 	ProjectID string   `json:"project_id"`
 	PlanTier  string   `json:"plan_tier"`
 	Scopes    []string `json:"scopes"`
+	AgentID   string   `json:"agent_id,omitempty"` // the only agent the key may act as; empty allows every agent
 }
 
 // APIKeyWithSecret is returned once upon key creation.

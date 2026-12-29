@@ -115,6 +115,11 @@ func AccessControlMiddleware(as *AppState) gin.HandlerFunc {
 			setTenantContext(c, as, resolved.OrgID, resolved.ProjectID, resolved.PlanTier, resolved.Scopes)
 
 			if IsAgentOnlyEndpoint(path, method) {
+				if agentID := c.Query("agent_id"); resolved.AgentID != "" && agentID != "" && agentID != resolved.AgentID {
+					c.JSON(http.StatusForbidden, gin.H{"error": "API key is bound to a different agent"})
+					c.Abort()
+					return
+				}
 				if err := validateAgentSessionRequest(c, as, path, method); err != nil {
 					return
 				}

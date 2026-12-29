@@ -23,6 +23,7 @@ const testClusterKey = "access-control-cluster-key"
 type fakeControlPlane struct {
 	controlplane.Store
 	scopes      []string
+	agentID     string
 	signupPlan  string
 	signupCalls int
 }
@@ -32,6 +33,7 @@ func (f *fakeControlPlane) ResolveAPIKey(ctx context.Context, rawKey string) (*c
 		ProjectID: "11111111-1111-1111-1111-111111111111",
 		PlanTier:  controlplane.PlanFree,
 		Scopes:    f.scopes,
+		AgentID:   f.agentID,
 	}, nil
 }
 
@@ -100,6 +102,57 @@ func TestAccessControl_EnforcesKeyScopes(t *testing.T) {
 	} {
 		got := accessStatus(&fakeControlPlane{scopes: tc.scopes}, tc.method, tc.path, "aionis_live_test")
 		assert.Equal(t, tc.want, got, "%s %s with %v", tc.method, tc.path, tc.scopes)
+	}
+}
+
+func TestAccessControl_BoundKeyActsOnlyAsItsAgent(t *testing.T) {
+	setAccessControlConfig(t, nil)
+	for _, tc := range []struct {
+		name, boundTo, query string
+		want                 int
+	}{
+		{"bound to this agent", "a1", "?agent_id=a1&user_id=user-1", http.StatusOK},
+		{"bound to another agent", "a1", "?agent_id=a2&user_id=user-1", http.StatusForbidden},
+		{"other agent as a second value", "a1", "?agent_id=a2&agent_id=a1&user_id=user-1", http.StatusForbidden},
+		{"missing agent", "a1", "?user_id=user-1", http.StatusBadRequest},
+		{"not bound", "", "?agent_id=a2&user_id=user-1", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			as := &AppState{
+				ControlPlane:       &fakeControlPlane{scopes: []string{"session:rw"}, agentID: tc.boundTo},
+				AgentService:       &stubAgentMgr{},
+				SessionService:     &stubSessionMgr{},
+				SessionTypeService: &stubSessionTypeMgr{},
+				AgentGroupService:  &stubAgentGroupMgr{},
+				Logger:             zap.NewNop(),
+			}
+			router := gin.New()
+			router.Use(AccessControlMiddleware(as))
+			router.NoRoute(func(c *gin.Context) { c.Status(http.StatusOK) })
+			req := httptest.NewRequest(http.MethodGet, "/sessions/v1/s1/memories/"+tc.query, nil)
+			req.Header.Set("Authorization", "Bearer aionis_live_test")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			assert.Equal(t, tc.want, w.Code, w.Body.String())
+		})
+	}
+}
+
+func TestCreateAPIKey_BindsAgent(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/keys", createAPIKeyHandler(&AppState{ControlPlane: newMockControlPlaneStore(), Logger: zap.NewNop()}))
+	for body, want := range map[string]int{
+		`{"name":"k","agent_id":" a1 "}`:                                       http.StatusCreated,
+		`{"name":"k","agent_id":"a1","scopes":["session:rw","cluster:admin"]}`: http.StatusBadRequest,
+		`{"name":"k","agent_id":"` + strings.Repeat("a", 256) + `"}`:           http.StatusBadRequest,
+	} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/keys", strings.NewReader(body)))
+		assert.Equal(t, want, w.Code, w.Body.String())
+		if want == http.StatusCreated {
+			assert.Contains(t, w.Body.String(), `"agent_id":"a1"`)
+		}
 	}
 }
 

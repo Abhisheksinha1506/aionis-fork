@@ -20,8 +20,9 @@ type signupRequest struct {
 }
 
 type createAPIKeyRequest struct {
-	Name   string   `json:"name" binding:"required"`
-	Scopes []string `json:"scopes"`
+	Name    string   `json:"name" binding:"required"`
+	Scopes  []string `json:"scopes"`
+	AgentID string   `json:"agent_id"`
 }
 
 func signupHandler(as *AppState) gin.HandlerFunc {
@@ -141,20 +142,30 @@ func createAPIKeyHandler(as *AppState) gin.HandlerFunc {
 			return
 		}
 
+		agentID := strings.TrimSpace(req.AgentID)
+		if err := controlplane.ValidateAgentBinding(agentID, req.Scopes); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
 		projectID := tenant.ProjectIDFromContext(c.Request.Context())
-		created, err := as.ControlPlane.CreateProjectAPIKey(c.Request.Context(), projectID, req.Name, req.Scopes)
+		created, err := as.ControlPlane.CreateProjectAPIKey(c.Request.Context(), projectID, req.Name, req.Scopes, agentID)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 
-		c.JSON(http.StatusCreated, gin.H{
+		response := gin.H{
 			"key_id":     created.Key.ID,
 			"key_prefix": created.Key.KeyPrefix,
 			"name":       created.Key.Name,
 			"scopes":     created.Key.Scopes,
 			"api_key":    created.RawKey,
-		})
+		}
+		if created.Key.AgentID != "" {
+			response["agent_id"] = created.Key.AgentID
+		}
+		c.JSON(http.StatusCreated, response)
 	}
 }
 

@@ -55,4 +55,15 @@ assert contents(session_only) == ["Tanganyika"]
 call(session_only, "GET", "/cluster/v1/agents/", expected=403)
 call(session_only, "POST", "/control/v1/api-keys", json={"name": "more"}, expected=403)
 call(None, "GET", MEMORIES, SCOPE, expected=401)
+
+# A key bound to one agent cannot act as another agent, and an admin key cannot be bound.
+call(first, "POST", "/cluster/v1/agents/", json={"agent_id": "other-agent", "name": "CI", "permission": "crud"}, expected=201)
+call(first, "PUT", "/cluster/v1/agent-groups/default",
+     json={"variable": "agent_ids", "value": ["shared-agent", "other-agent"]})
+bound = call(first, "POST", "/control/v1/api-keys", json={"name": "bound", "agent_id": SCOPE["agent_id"]}, expected=201)["api_key"]
+assert contents(bound) == ["Tanganyika"]
+call(bound, "GET", MEMORIES, {**SCOPE, "agent_id": "other-agent"}, expected=403)
+call(session_only, "GET", MEMORIES, {**SCOPE, "agent_id": "other-agent"})
+call(first, "POST", "/control/v1/api-keys", expected=400,
+     json={"name": "bound admin", "agent_id": SCOPE["agent_id"], "scopes": ["cluster:admin"]})
 print("Tenant isolation and scope E2E checks passed")

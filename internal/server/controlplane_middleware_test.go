@@ -82,7 +82,7 @@ func (m *mockControlPlaneStore) ResolveAPIKey(ctx context.Context, rawKey string
 	return res, nil
 }
 
-func (m *mockControlPlaneStore) CreateProjectAPIKey(ctx context.Context, projectID, name string, scopes []string) (*controlplane.APIKeyWithSecret, error) {
+func (m *mockControlPlaneStore) CreateProjectAPIKey(ctx context.Context, projectID, name string, scopes []string, agentID string) (*controlplane.APIKeyWithSecret, error) {
 	rawKey, prefix, hash, err := controlplane.GenerateAPIKey()
 	if err != nil {
 		return nil, err
@@ -99,12 +99,13 @@ func (m *mockControlPlaneStore) CreateProjectAPIKey(ctx context.Context, project
 		ProjectID: projectID,
 		PlanTier:  "free",
 		Scopes:    scopes,
+		AgentID:   agentID,
 	}
 	m.raw[keyID.String()] = hash
 	m.mu.Unlock()
 
 	return &controlplane.APIKeyWithSecret{
-		Key:    &controlplane.ProjectAPIKey{ID: keyID, ProjectID: projUUID, KeyPrefix: prefix, Name: name, Scopes: scopes},
+		Key:    &controlplane.ProjectAPIKey{ID: keyID, ProjectID: projUUID, KeyPrefix: prefix, Name: name, Scopes: scopes, AgentID: agentID},
 		RawKey: rawKey,
 	}, nil
 }
