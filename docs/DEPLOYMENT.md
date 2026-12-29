@@ -96,6 +96,20 @@ Check these changes before upgrading:
 - Messages stored before this version are found by their words only, not by meaning, because the model that embedded them was not recorded. Messages stored from now on are found both ways.
 - Changing a project's OpenAI key setting changes the embedding model. Messages embedded by the earlier model are then found by their words only.
 - Deleting a session now also deletes its messages and knowledge graph data. It needs the worker and Neo4j to be running.
+- Deleting a user now also deletes all of the user's sessions, with their messages and knowledge graph data. This cannot be undone for the graph data.
+- Deleting a session type returns 409 while active sessions use it. Delete those sessions first.
+- The ID of a deleted user or session can be used again. Creating a session now needs the worker and Neo4j to be running, because it clears old graph data stored under that ID.
+- New session IDs cannot start or end with spaces, or start with the project ID. The server returns 400.
+- Earlier versions could leave messages behind when a session, session type or user was deleted. The server refuses to reuse such an ID and returns 409. To remove the old content of a session, call `DELETE /cluster/v1/sessions/<id>`; it deletes the content and returns 404, because the session itself is already gone. For a user, call `DELETE /cluster/v1/users/<id>` again. This read-only query lists the sessions with leftover messages:
+
+  ```sql
+  SELECT m.project_id, m.session_id, COUNT(*) AS messages
+  FROM messages m
+  LEFT JOIN sessions s
+    ON s.project_id = m.project_id AND s.session_id = m.session_id AND s.deleted_at IS NULL
+  WHERE m.deleted_at IS NULL AND s.session_id IS NULL
+  GROUP BY m.project_id, m.session_id;
+  ```
 - Messages above 50,000 bytes and search queries above 1,000 bytes return 400.
 - Request bodies above `common.http.max_request_size` (5 MB by default) return 413.
 

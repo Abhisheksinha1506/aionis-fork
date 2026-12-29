@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aionis-ai/aionis/internal/tenant"
+	"github.com/aionis-ai/aionis/internal/zerrors"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 )
@@ -36,10 +37,26 @@ func NewUserStore(db *bun.DB) *UserStoreImpl {
 	}
 }
 
-// CreateUser creates a new user
+// CreateUser creates a new user. It returns an ErrConflict error if a deleted user with the same ID still has
+// active sessions, because the new user would get access to them. Versions that deleted users without their
+// sessions left such sessions behind.
 func (s *UserStoreImpl) CreateUser(ctx context.Context, req *CreateUserRequest) (*User, error) {
 	if req.UserID == "" {
 		return nil, fmt.Errorf("user_id cannot be empty")
+	}
+
+	projectID := tenant.ProjectUUIDFromContext(ctx)
+	hasOldSessions, err := s.db.NewSelect().
+		Table("users").
+		Join("JOIN sessions ON sessions.project_id = users.project_id AND sessions.user_id = users.user_id").
+		Where("users.project_id = ? AND users.user_id = ?", projectID, req.UserID).
+		Where("users.deleted_at IS NOT NULL AND sessions.deleted_at IS NULL").
+		Exists(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check sessions of deleted user: %w", err)
+	}
+	if hasOldSessions {
+		return nil, zerrors.NewConflictError(fmt.Sprintf("a deleted user with id %s still has sessions; delete that user again first", req.UserID))
 	}
 
 	user := &User{
@@ -51,9 +68,9 @@ func (s *UserStoreImpl) CreateUser(ctx context.Context, req *CreateUserRequest) 
 	}
 
 	userSchema := UserToUserSchema(user)
-	userSchema.ProjectID = tenant.ProjectUUIDFromContext(ctx)
+	userSchema.ProjectID = projectID
 
-	_, err := s.db.NewInsert().
+	_, err = s.db.NewInsert().
 		Model(&userSchema).
 		Returning("*").
 		Exec(ctx)

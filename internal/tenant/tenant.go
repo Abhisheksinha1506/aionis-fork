@@ -19,6 +19,7 @@ const GinContextProjectKey = "aionis_project_id"
 
 type contextKey struct{}
 type openAIKeyContextKey struct{}
+type sessionUserContextKey struct{}
 
 // WithOpenAIKey stores a per-request BYOK OpenAI API key in ctx.
 func WithOpenAIKey(ctx context.Context, key string) context.Context {
@@ -38,6 +39,17 @@ func OpenAIKeyFromContext(ctx context.Context) string {
 		return strings.TrimSpace(v)
 	}
 	return ""
+}
+
+// WithSessionUser stores the user that the request was authorized as for its session.
+func WithSessionUser(ctx context.Context, userID string) context.Context {
+	return context.WithValue(ctx, sessionUserContextKey{}, userID)
+}
+
+// SessionUserFromContext returns the user stored by WithSessionUser, or "" outside a session request.
+func SessionUserFromContext(ctx context.Context) string {
+	userID, _ := ctx.Value(sessionUserContextKey{}).(string)
+	return userID
 }
 
 // WithProjectID returns a new context carrying the given projectID.
@@ -75,6 +87,12 @@ func ProjectUUIDFromContext(ctx context.Context) uuid.UUID {
 // NamespaceGroupID prefixes a Neo4j group/session/agent identifier with the tenant project_id.
 func NamespaceGroupID(ctx context.Context, scopeID string) string {
 	return NamespaceGroupIDWithProject(ProjectIDFromContext(ctx), scopeID)
+}
+
+// IsCanonicalScopeID reports whether scopeID maps to a graph group of its own. NamespaceGroupID trims spaces and
+// keeps an existing project prefix, so " s1" and "<project_id>:s1" would share the group of "s1".
+func IsCanonicalScopeID(ctx context.Context, scopeID string) bool {
+	return NamespaceGroupID(ctx, scopeID) == ProjectIDFromContext(ctx)+":"+scopeID
 }
 
 // NamespaceGroupIDWithProject prefixes scopeID with projectID as "<project_id>:<scope_id>".

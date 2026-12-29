@@ -113,6 +113,22 @@ func (s *PostgresStore) GetSession(ctx context.Context, sessionID string) (*Sess
 	return schemaToSession(schema), nil
 }
 
+// ListUserSessionIDs returns the IDs of the user's active sessions
+func (s *PostgresStore) ListUserSessionIDs(ctx context.Context, userID string) ([]string, error) {
+	var sessionIDs []string
+	err := s.db.NewSelect().
+		Model((*SessionSchema)(nil)).
+		Column("session_id").
+		Where("project_id = ?", tenant.ProjectIDFromContext(ctx)).
+		Where("user_id = ?", userID).
+		Where("deleted_at IS NULL").
+		Scan(ctx, &sessionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list sessions of user: %w", err)
+	}
+	return sessionIDs, nil
+}
+
 // schemaToSession converts database schema to session model
 func schemaToSession(schema SessionSchema) *Session {
 	uuid, _ := uuid.Parse(schema.UUID)

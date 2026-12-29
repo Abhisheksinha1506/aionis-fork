@@ -57,3 +57,17 @@ func (s *InMemoryStore) GetSession(ctx context.Context, sessionID string) (*Sess
 
 	return session, nil
 }
+
+// ListUserSessionIDs returns the IDs of the user's sessions
+func (s *InMemoryStore) ListUserSessionIDs(ctx context.Context, userID string) ([]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var sessionIDs []string
+	for id, session := range s.sessions {
+		if session.UserID == userID {
+			sessionIDs = append(sessionIDs, id)
+		}
+	}
+	return sessionIDs, nil
+}

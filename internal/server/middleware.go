@@ -258,6 +258,7 @@ func validateAgentSessionRequest(c *gin.Context, as *AppState, path, method stri
 		return err
 	}
 
+	c.Request = c.Request.WithContext(tenant.WithSessionUser(c.Request.Context(), userID))
 	return nil
 }
 
