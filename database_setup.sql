@@ -342,6 +342,8 @@ CREATE INDEX IF NOT EXISTS idx_sessions_created_at ON sessions(created_at) WHERE
 
 -- Message indexes (updated without space_id)
 CREATE INDEX IF NOT EXISTS idx_messages_session_agent ON messages(session_id, agent_id) WHERE deleted_at IS NULL;
+-- Supports the message quota count, which runs before every write.
+CREATE INDEX IF NOT EXISTS idx_messages_project_active ON messages(project_id) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_agent_id ON messages(agent_id) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_embedding ON messages USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100) WHERE deleted_at IS NULL AND embedding IS NOT NULL;

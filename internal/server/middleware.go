@@ -25,6 +25,8 @@ const (
 	ginContextOrgIDKey    = "aionis_org_id"
 	ginContextPlanTierKey = "aionis_plan_tier"
 	ginContextScopesKey   = "aionis_scopes"
+	// ginContextMessageCountKey holds the number of messages that the handler stored, for metering.
+	ginContextMessageCountKey = "aionis_message_count"
 )
 
 func extractAuthToken(authHeader string) string {
@@ -293,7 +295,8 @@ func QuotaEnforcementMiddleware(as *AppState) gin.HandlerFunc {
 		}
 
 		// 2. Plan quota checks on write/episode operations
-		isWriteSessionOp := IsAgentOnlyEndpoint(path, method) && method == http.MethodPost &&
+		isWriteSessionOp := IsAgentOnlyEndpoint(path, method) &&
+			(method == http.MethodPost || method == http.MethodPut) &&
 			(strings.Contains(path, "/memories") || strings.Contains(path, "/knowledge"))
 
 		if isWriteSessionOp && as.Metering != nil && (quota.MaxMessages > 0 || quota.MaxMonthlyEpisodes > 0) {
@@ -304,7 +307,7 @@ func QuotaEnforcementMiddleware(as *AppState) gin.HandlerFunc {
 				return
 			}
 
-			if strings.Contains(path, "/memories") && quota.MaxMessages > 0 && usage.TotalMessages >= quota.MaxMessages {
+			if quota.MaxMessages > 0 && usage.TotalMessages >= quota.MaxMessages {
 				c.JSON(http.StatusPaymentRequired, gin.H{
 					"error":     "Monthly or total stored message quota exceeded; upgrade your plan to continue",
 					"plan_tier": quota.PlanTier,
@@ -489,6 +492,7 @@ func InteractionLoggingMiddleware(as *AppState) gin.HandlerFunc {
 
 		operation := ClassifySessionOperation(path, method, c.Query("query") != "" || c.Query("q") != "")
 		statusCode := c.Writer.Status()
+		messageCount := int64(c.GetInt(ginContextMessageCountKey))
 		projectID := tenant.ProjectIDFromContext(c.Request.Context())
 
 		interactionLog := &logging.AgentInteractionLog{
@@ -529,10 +533,8 @@ func InteractionLoggingMiddleware(as *AppState) gin.HandlerFunc {
 			if statusCode < 400 && as.Metering != nil {
 				var msgDelta, epDelta, searchDelta int64
 				switch operation {
-				case "create_memory":
-					msgDelta = 1
-					epDelta = 1
-				case "create_knowledge":
+				case "create_memory", "create_knowledge", "update_knowledge":
+					msgDelta = messageCount
 					epDelta = 1
 				case "search_memory", "search_knowledge":
 					searchDelta = 1

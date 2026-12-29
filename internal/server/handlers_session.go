@@ -101,6 +101,7 @@ func createMemory(as *AppState) gin.HandlerFunc {
 			return
 		}
 
+		c.Set(ginContextMessageCountKey, len(req.Messages))
 		c.JSON(http.StatusCreated, gin.H{"message": "Memory created"})
 	}
 }
@@ -351,6 +352,7 @@ func createKnowledge(as *AppState) gin.HandlerFunc {
 			return
 		}
 
+		c.Set(ginContextMessageCountKey, len(req.Messages))
 		c.JSON(http.StatusCreated, gin.H{
 			"message":        "Knowledge created successfully",
 			"session_id":     sessionID,
@@ -415,6 +417,7 @@ func updateKnowledge(as *AppState) gin.HandlerFunc {
 			return
 		}
 
+		c.Set(ginContextMessageCountKey, len(req.Messages))
 		c.JSON(http.StatusOK, gin.H{
 			"message":        "Knowledge updated",
 			"session_id":     sessionID,

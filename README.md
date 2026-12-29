@@ -308,10 +308,14 @@ curl -X POST http://localhost:8080/control/v1/api-keys \
 
 New organizations start on `free`. Only verified billing webhooks change the plan. The default project of a self-hosted server has no limits. Over the rate limit, the server returns `429`; over a quota, `402`.
 
+Both quotas apply to every write to `/memories/` and `/knowledge/`, including `PUT /knowledge/`. A project that has reached its stored message limit must delete messages before it can write again.
+
 | Provider | Webhook | Signature header |
 | :--- | :--- | :--- |
 | Stripe | `POST /billing/v1/webhooks/stripe` | `Stripe-Signature` |
 | Razorpay | `POST /billing/v1/webhooks/razorpay` | `X-Razorpay-Signature` |
+
+For Stripe, these events change the plan: `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, and `checkout.session.completed` when the checkout is paid. Set `org_id` and optionally `plan_tier` in the metadata of both the checkout session and the subscription. The server acknowledges other events and ignores them.
 
 ## Configuration
 

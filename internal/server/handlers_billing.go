@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -32,6 +33,11 @@ func stripeWebhookHandler(as *AppState) gin.HandlerFunc {
 		}
 
 		event, err := billing.ParseStripeWebhook(payload)
+		if errors.Is(err, billing.ErrIgnoredEvent) {
+			// Stripe retries every response that is not a success, so acknowledge the event.
+			c.JSON(http.StatusOK, gin.H{"received": true, "ignored": true})
+			return
+		}
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return

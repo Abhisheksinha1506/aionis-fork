@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -13,6 +14,9 @@ import (
 )
 
 const DefaultStripeTolerance = 5 * time.Minute
+
+// ErrIgnoredEvent marks a valid webhook event that does not decide an organization's plan.
+var ErrIgnoredEvent = errors.New("event does not change a subscription")
 
 // SubscriptionEvent represents a normalized subscription lifecycle event from Stripe or Razorpay.
 type SubscriptionEvent struct {
@@ -128,19 +132,14 @@ func resolvePlanFromStatus(status, targetPlan string) string {
 	}
 }
 
-// ParseStripeWebhook parses a Stripe webhook JSON payload into a SubscriptionEvent.
+// ParseStripeWebhook parses a Stripe webhook JSON payload into a SubscriptionEvent. Only subscription events
+// and paid subscription checkouts decide the plan; every other event returns ErrIgnoredEvent.
 func ParseStripeWebhook(payload []byte) (*SubscriptionEvent, error) {
 	var raw struct {
 		ID   string `json:"id"`
 		Type string `json:"type"`
 		Data struct {
-			Object struct {
-				ID               string            `json:"id"`
-				Customer         string            `json:"customer"`
-				Status           string            `json:"status"`
-				CurrentPeriodEnd int64             `json:"current_period_end"`
-				Metadata         map[string]string `json:"metadata"`
-			} `json:"object"`
+			Object json.RawMessage `json:"object"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(payload, &raw); err != nil {
@@ -150,18 +149,42 @@ func ParseStripeWebhook(payload []byte) (*SubscriptionEvent, error) {
 		return nil, fmt.Errorf("missing Stripe event id")
 	}
 
-	obj := raw.Data.Object
+	switch raw.Type {
+	case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "checkout.session.completed":
+	default:
+		return nil, ErrIgnoredEvent
+	}
+
+	var obj struct {
+		ID               string            `json:"id"`
+		Customer         string            `json:"customer"`
+		Subscription     string            `json:"subscription"`
+		Status           string            `json:"status"`
+		PaymentStatus    string            `json:"payment_status"`
+		CurrentPeriodEnd int64             `json:"current_period_end"`
+		Metadata         map[string]string `json:"metadata"`
+	}
+	if err := json.Unmarshal(raw.Data.Object, &obj); err != nil {
+		return nil, fmt.Errorf("invalid Stripe event object: %w", err)
+	}
+
+	subscriptionID, status := obj.ID, obj.Status
+	switch raw.Type {
+	case "customer.subscription.deleted":
+		status = "canceled"
+	case "checkout.session.completed":
+		// The session's own status is "complete", which says nothing about the payment. A checkout that is
+		// paid later is followed by a subscription event.
+		paid := obj.PaymentStatus == "paid" || obj.PaymentStatus == "no_payment_required"
+		if !paid || obj.Subscription == "" {
+			return nil, ErrIgnoredEvent
+		}
+		subscriptionID, status = obj.Subscription, "active"
+	}
+
 	orgID := obj.Metadata["org_id"]
 	if orgID == "" {
 		return nil, fmt.Errorf("missing metadata.org_id in Stripe event")
-	}
-
-	status := obj.Status
-	if raw.Type == "customer.subscription.deleted" {
-		status = "canceled"
-	}
-	if status == "" && raw.Type == "checkout.session.completed" {
-		status = "active"
 	}
 
 	var periodEnd *time.Time
@@ -175,7 +198,7 @@ func ParseStripeWebhook(payload []byte) (*SubscriptionEvent, error) {
 		Provider:         "stripe",
 		OrgID:            orgID,
 		CustomerID:       obj.Customer,
-		SubscriptionID:   obj.ID,
+		SubscriptionID:   subscriptionID,
 		PlanTier:         resolvePlanFromStatus(status, obj.Metadata["plan_tier"]),
 		Status:           status,
 		CurrentPeriodEnd: periodEnd,

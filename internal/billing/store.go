@@ -66,10 +66,14 @@ func (s *PostgresStore) HandleSubscriptionEvent(ctx context.Context, event *Subs
 			    billing_customer_id = ?,
 			    billing_subscription_id = ?,
 			    billing_status = ?,
-			    current_period_end = ?,
+			    current_period_end = CASE
+			        WHEN billing_subscription_id = ? THEN COALESCE(?, current_period_end)
+			        ELSE ?
+			    END,
 			    updated_at = ?
 			WHERE id = ?
-		`, event.PlanTier, event.Provider, event.CustomerID, event.SubscriptionID, event.Status, event.CurrentPeriodEnd, time.Now().UTC(), orgUUID)
+		`, event.PlanTier, event.Provider, event.CustomerID, event.SubscriptionID, event.Status,
+			event.SubscriptionID, event.CurrentPeriodEnd, event.CurrentPeriodEnd, time.Now().UTC(), orgUUID)
 		if err != nil {
 			return fmt.Errorf("failed to update organization billing: %w", err)
 		}
