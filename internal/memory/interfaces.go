@@ -120,6 +120,9 @@ type MemoryService interface {
 	// DeleteSessionData removes the messages and knowledge graph data of every agent in the session, then
 	// runs finish before any other write to the session can start
 	DeleteSessionData(ctx context.Context, sessionID string, finish func(ctx context.Context) error) error
+	// StartSession runs create for a session ID that has no active session, after clearing leftover graph data.
+	// It returns an ErrConflict error if messages of an earlier session are still stored under the ID
+	StartSession(ctx context.Context, sessionID string, create func(ctx context.Context) error) error
 	SearchMemory(ctx context.Context, query *MemorySearchQuery) (*MemorySearchResult, error)
 
 	// Message operations

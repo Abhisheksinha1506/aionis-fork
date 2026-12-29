@@ -260,6 +260,7 @@ func validateAgentSessionRequest(c *gin.Context, as *AppState, path, method stri
 		return err
 	}
 
+	c.Request = c.Request.WithContext(tenant.WithSessionUser(c.Request.Context(), userID))
 	return nil
 }
 
@@ -296,8 +297,7 @@ func QuotaEnforcementMiddleware(as *AppState) gin.HandlerFunc {
 
 		// 2. Plan quota checks on write/episode operations
 		isWriteSessionOp := IsAgentOnlyEndpoint(path, method) &&
-			(method == http.MethodPost || method == http.MethodPut) &&
-			(strings.Contains(path, "/memories") || strings.Contains(path, "/knowledge"))
+			(method == http.MethodPost || method == http.MethodPut)
 
 		if isWriteSessionOp && as.Metering != nil && (quota.MaxMessages > 0 || quota.MaxMonthlyEpisodes > 0) {
 			usage, err := as.Metering.GetProjectUsage(c.Request.Context(), projectID)
@@ -554,11 +554,20 @@ func InteractionLoggingMiddleware(as *AppState) gin.HandlerFunc {
 
 // ClassifySessionOperation maps a session API path and HTTP method to an operation name.
 func ClassifySessionOperation(path, method string, hasSearchQuery bool) string {
-	trimmed := strings.TrimSuffix(path, "/")
-	isSearchPath := strings.HasSuffix(trimmed, "/search")
+	// /sessions/v1/:sessionId/<resource>/<action>. Compare whole segments, because the session ID is chosen
+	// by the client and may itself be "memories" or "search".
+	var resource, action string
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	if len(segments) > 3 {
+		resource = segments[3]
+	}
+	if len(segments) > 4 {
+		action = segments[4]
+	}
+	isSearchPath := action == "search"
 
-	switch {
-	case strings.Contains(path, "/memories"):
+	switch resource {
+	case "memories":
 		switch method {
 		case http.MethodGet:
 			if isSearchPath {
@@ -570,7 +579,7 @@ func ClassifySessionOperation(path, method string, hasSearchQuery bool) string {
 		case http.MethodDelete:
 			return "delete_memory"
 		}
-	case strings.Contains(path, "/knowledge"):
+	case "knowledge":
 		switch method {
 		case http.MethodGet:
 			if isSearchPath || hasSearchQuery {

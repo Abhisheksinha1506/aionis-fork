@@ -34,7 +34,12 @@ func createSession(as *AppState) gin.HandlerFunc {
 			return
 		}
 
-		session, err := as.SessionService.CreateSession(c.Request.Context(), &req)
+		var session *sessions.Session
+		err := as.MemoryService.StartSession(c.Request.Context(), req.SessionID, func(ctx context.Context) error {
+			var err error
+			session, err = as.SessionService.CreateSession(ctx, &req)
+			return err
+		})
 		if err != nil {
 			as.Logger.Error("Failed to create session", zap.Error(err))
 			if errors.Is(err, zerrors.ErrConflict) || strings.Contains(err.Error(), "already exists") {

@@ -96,6 +96,18 @@ func TestMetering_CountsStoredMessagesAndEpisodes(t *testing.T) {
 	}
 }
 
+func TestClassifySessionOperation_IgnoresTheSessionID(t *testing.T) {
+	for _, tc := range []struct{ method, path, want string }{
+		{http.MethodPut, "/sessions/v1/memories/knowledge/", "update_knowledge"},
+		{http.MethodPost, "/sessions/v1/memories-1/knowledge/", "create_knowledge"},
+		{http.MethodPost, "/sessions/v1/knowledge/memories/", "create_memory"},
+		{http.MethodGet, "/sessions/v1/s1/memories/search", "search_memory"},
+		{http.MethodGet, "/sessions/v1/s1/memories/", "get_memory"},
+	} {
+		assert.Equal(t, tc.want, ClassifySessionOperation(tc.path, tc.method, false), "%s %s", tc.method, tc.path)
+	}
+}
+
 func TestStripeWebhook_AcknowledgesIgnoredEvents(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv("AIONIS_STRIPE_WEBHOOK_SECRET", "whsec_test_ignored")

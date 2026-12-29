@@ -28,6 +28,7 @@ type SubscriptionEvent struct {
 	PlanTier         string
 	Status           string
 	CurrentPeriodEnd *time.Time
+	FromCheckout     bool // the event starts a subscription and does not carry its current state
 }
 
 // OrgBilling represents an organization's current billing state.
@@ -202,6 +203,7 @@ func ParseStripeWebhook(payload []byte) (*SubscriptionEvent, error) {
 		PlanTier:         resolvePlanFromStatus(status, obj.Metadata["plan_tier"]),
 		Status:           status,
 		CurrentPeriodEnd: periodEnd,
+		FromCheckout:     raw.Type == "checkout.session.completed",
 	}, nil
 }
 

@@ -351,6 +351,9 @@ func (s *KnowledgeMemoryService) PutMemory(ctx context.Context, sessionID, agent
 		return err
 	}
 	return s.withSessionLock(ctx, sessionID, agentID, func(ctx context.Context) error {
+		if err := s.checkSessionOwner(ctx, sessionID); err != nil {
+			return err
+		}
 		return s.putMemory(ctx, sessionID, agentID, mem, skipProcessing)
 	})
 }
@@ -362,6 +365,9 @@ func (s *KnowledgeMemoryService) ReplaceMemory(ctx context.Context, sessionID, a
 		return err
 	}
 	return s.withSessionLock(ctx, sessionID, agentID, func(ctx context.Context) error {
+		if err := s.checkSessionOwner(ctx, sessionID); err != nil {
+			return err
+		}
 		old, err := s.pgStore.GetMessages(ctx, sessionID, agentID, "", 0, uuid.Nil)
 		if err != nil {
 			return fmt.Errorf("failed to load session messages: %w", err)
@@ -395,6 +401,65 @@ func (s *KnowledgeMemoryService) DeleteSessionData(ctx context.Context, sessionI
 		}
 		return finish(ctx)
 	})
+}
+
+// StartSession runs create while the session ID is locked against writes, so that a new session never exposes
+// what an earlier session with the same ID left behind. Leftover messages return an ErrConflict error.
+// Leftover graph data without messages is only a copy of deleted text, so it is removed. If a session with
+// this ID is active, nothing is removed and create reports the duplicate.
+func (s *KnowledgeMemoryService) StartSession(ctx context.Context, sessionID string, create func(ctx context.Context) error) error {
+	return s.withSessionLock(ctx, sessionID, "", func(ctx context.Context) error {
+		projectID := tenant.ProjectUUIDFromContext(ctx)
+		active, err := s.db.NewSelect().
+			Model((*memory.SessionSchema)(nil)).
+			Where("project_id = ? AND session_id = ?", projectID, sessionID).
+			Where("deleted_at IS NULL").
+			Exists(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to check for an active session: %w", err)
+		}
+		if active {
+			return create(ctx)
+		}
+
+		hasMessages, err := s.db.NewSelect().
+			Model((*memory.MessageSchema)(nil)).
+			Where("project_id = ? AND session_id = ?", projectID, sessionID).
+			Where("deleted_at IS NULL").
+			Exists(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to check stored messages: %w", err)
+		}
+		if hasMessages {
+			return zerrors.NewConflictError(fmt.Sprintf("messages of an earlier session with id %s are still stored; delete that session first", sessionID))
+		}
+
+		if err := s.knowledgeClient.Initialize(ctx); err != nil {
+			return fmt.Errorf("failed to initialize knowledge client: %w", err)
+		}
+		if err := s.knowledgeClient.DeleteGroup(ctx, tenant.NamespaceGroupID(ctx, sessionID)); err != nil {
+			return fmt.Errorf("failed to clear leftover graph data: %w", err)
+		}
+		return create(ctx)
+	})
+}
+
+// checkSessionOwner returns an error if the session no longer belongs to the user that the request was
+// authorized as. The ID of a deleted session can be reused, so a slow request could otherwise reach a new
+// session of another user. Check writes under the session lock, and reads after loading the data.
+func (s *KnowledgeMemoryService) checkSessionOwner(ctx context.Context, sessionID string) error {
+	authorizedUser := tenant.SessionUserFromContext(ctx)
+	if authorizedUser == "" {
+		return nil
+	}
+	owner, err := s.getUserIDFromSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if owner != authorizedUser {
+		return fmt.Errorf("session %s changed its owner during the request", sessionID)
+	}
+	return nil
 }
 
 // prepareMessages checks the message limits and then embeds the messages. Call it before locking, so a
@@ -557,6 +622,9 @@ func (s *KnowledgeMemoryService) SearchMemory(ctx context.Context, query *memory
 		s.logger.Warn("Failed to search knowledge graph; returning messages only", zap.Error(err))
 		facts = []memory.Fact{}
 	}
+	if err := s.checkSessionOwner(ctx, sessionID); err != nil {
+		return nil, err
+	}
 	return &memory.MemorySearchResult{Messages: messages, Facts: facts, TotalCount: len(messages)}, nil
 }
 
@@ -595,12 +663,26 @@ func (s *KnowledgeMemoryService) searchFacts(ctx context.Context, query *memory.
 
 // GetMemory retrieves memory using Knowledge
 func (s *KnowledgeMemoryService) GetMemory(ctx context.Context, sessionID, agentID string, lastNMessages int, opts ...memory.FilterOption) (*memory.Memory, error) {
-	return s.pgStore.GetMemory(ctx, sessionID, agentID, "", lastNMessages, opts...)
+	mem, err := s.pgStore.GetMemory(ctx, sessionID, agentID, "", lastNMessages, opts...)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkSessionOwner(ctx, sessionID); err != nil {
+		return nil, err
+	}
+	return mem, nil
 }
 
 // Message management methods (delegate to PostgreSQL store for API compatibility)
 func (s *KnowledgeMemoryService) GetMessages(ctx context.Context, sessionID, agentID string, lastNMessages int, beforeUUID uuid.UUID) ([]memory.Message, error) {
-	return s.pgStore.GetMessages(ctx, sessionID, agentID, "", lastNMessages, beforeUUID)
+	messages, err := s.pgStore.GetMessages(ctx, sessionID, agentID, "", lastNMessages, beforeUUID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkSessionOwner(ctx, sessionID); err != nil {
+		return nil, err
+	}
+	return messages, nil
 }
 
 func (s *KnowledgeMemoryService) GetMessageList(ctx context.Context, sessionID, agentID string, pageNumber, pageSize int) (*memory.MessageListResponse, error) {
@@ -628,6 +710,9 @@ func (s *KnowledgeMemoryService) DeleteMessages(ctx context.Context, sessionID, 
 		return nil
 	}
 	return s.withSessionLock(ctx, sessionID, agentID, func(ctx context.Context) error {
+		if err := s.checkSessionOwner(ctx, sessionID); err != nil {
+			return err
+		}
 		return s.deleteMessages(ctx, sessionID, agentID, messageUUIDs)
 	})
 }
