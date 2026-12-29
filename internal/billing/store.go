@@ -59,6 +59,21 @@ func (s *PostgresStore) HandleSubscriptionEvent(ctx context.Context, event *Subs
 			return nil
 		}
 
+		if event.FromCheckout {
+			// Stripe does not deliver events in order. Subscription events know the current state, so a late
+			// checkout event must not bring back a subscription that has ended since.
+			known, err := tx.NewSelect().
+				Table("organizations").
+				Where("id = ? AND billing_subscription_id = ?", orgUUID, event.SubscriptionID).
+				Exists(ctx)
+			if err != nil {
+				return fmt.Errorf("failed to check known subscription: %w", err)
+			}
+			if known {
+				return nil
+			}
+		}
+
 		updateRes, err := tx.ExecContext(ctx, `
 			UPDATE organizations
 			SET plan_tier = ?,

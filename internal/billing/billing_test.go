@@ -65,3 +65,53 @@ func TestVerifyRazorpaySignature(t *testing.T) {
 	assert.Equal(t, "pro", ev.PlanTier)
 	assert.Equal(t, "razorpay", ev.Provider)
 }
+
+const testOrgID = "11111111-1111-1111-1111-111111111111"
+
+func stripeEvent(eventType, object string) []byte {
+	return []byte(fmt.Sprintf(`{"id":"evt_1","type":%q,"data":{"object":%s}}`, eventType, object))
+}
+
+func TestParseStripeWebhook_PaidCheckoutUpgradesPlan(t *testing.T) {
+	for _, paymentStatus := range []string{"paid", "no_payment_required"} {
+		ev, err := ParseStripeWebhook(stripeEvent("checkout.session.completed", fmt.Sprintf(
+			`{"id":"cs_1","customer":"cus_1","subscription":"sub_1","status":"complete","payment_status":%q,"metadata":{"org_id":%q,"plan_tier":"enterprise"}}`,
+			paymentStatus, testOrgID)))
+		require.NoError(t, err)
+		assert.Equal(t, "enterprise", ev.PlanTier)
+		assert.Equal(t, "active", ev.Status)
+		assert.Equal(t, "sub_1", ev.SubscriptionID, "the checkout session ID is not a subscription")
+	}
+}
+
+func TestParseStripeWebhook_SubscriptionEvents(t *testing.T) {
+	for _, tc := range []struct{ eventType, status, plan string }{
+		{"customer.subscription.created", "trialing", "pro"},
+		{"customer.subscription.updated", "active", "pro"},
+		{"customer.subscription.updated", "past_due", "free"},
+		{"customer.subscription.deleted", "active", "free"},
+	} {
+		ev, err := ParseStripeWebhook(stripeEvent(tc.eventType, fmt.Sprintf(
+			`{"id":"sub_1","customer":"cus_1","status":%q,"metadata":{"org_id":%q}}`, tc.status, testOrgID)))
+		require.NoError(t, err)
+		assert.Equal(t, tc.plan, ev.PlanTier, "%s %s", tc.eventType, tc.status)
+		assert.Equal(t, "sub_1", ev.SubscriptionID)
+	}
+}
+
+func TestParseStripeWebhook_IgnoresEventsThatDoNotSetAPlan(t *testing.T) {
+	metadata := fmt.Sprintf(`"metadata":{"org_id":%q}`, testOrgID)
+	for _, payload := range [][]byte{
+		stripeEvent("customer.updated", `{"id":"cus_1",`+metadata+`}`),
+		stripeEvent("invoice.paid", `{"id":"in_1","customer":{"id":"cus_1"}}`),
+		stripeEvent("checkout.session.completed", `{"id":"cs_1","subscription":"sub_1","status":"complete","payment_status":"unpaid",`+metadata+`}`),
+		stripeEvent("checkout.session.completed", `{"id":"cs_1","subscription":null,"status":"complete","payment_status":"paid",`+metadata+`}`),
+	} {
+		_, err := ParseStripeWebhook(payload)
+		require.ErrorIs(t, err, ErrIgnoredEvent, string(payload))
+	}
+
+	_, err := ParseStripeWebhook(stripeEvent("customer.subscription.updated", `{"id":"sub_1","status":"active"}`))
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrIgnoredEvent, "a subscription event without org_id is an error")
+}

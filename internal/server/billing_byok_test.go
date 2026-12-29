@@ -73,6 +73,15 @@ func (m *mockBillingStore) GetOrgBilling(ctx context.Context, orgID string) (*bi
 	return &billing.OrgBilling{OrgID: orgID, PlanTier: "free"}, nil
 }
 
+// signStripePayload returns a Stripe-Signature header for payload, signed now.
+func signStripePayload(payload []byte, secret string) string {
+	ts := time.Now().Unix()
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(fmt.Sprintf("%d.", ts)))
+	mac.Write(payload)
+	return fmt.Sprintf("t=%d,v1=%s", ts, hex.EncodeToString(mac.Sum(nil)))
+}
+
 func TestBillingWebhookUpgradeIdempotencyAndBYOKSettings(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv("AIONIS_STRIPE_WEBHOOK_SECRET", "whsec_test_123")
@@ -134,11 +143,7 @@ func TestBillingWebhookUpgradeIdempotencyAndBYOKSettings(t *testing.T) {
 
 	// Send valid Stripe upgrade webhook -> upgrades org to pro
 	stripePayload := []byte(fmt.Sprintf(`{"id":"evt_stripe_1","type":"customer.subscription.updated","data":{"object":{"id":"sub_1","customer":"cus_1","status":"active","current_period_end":1800000000,"metadata":{"org_id":%q,"plan_tier":"pro"}}}}`, orgID))
-	ts := time.Now().Unix()
-	mac := hmac.New(sha256.New, []byte("whsec_test_123"))
-	mac.Write([]byte(fmt.Sprintf("%d.", ts)))
-	mac.Write(stripePayload)
-	sig := fmt.Sprintf("t=%d,v1=%s", ts, hex.EncodeToString(mac.Sum(nil)))
+	sig := signStripePayload(stripePayload, "whsec_test_123")
 
 	req = httptest.NewRequest(http.MethodPost, "/billing/v1/webhooks/stripe", bytes.NewReader(stripePayload))
 	req.Header.Set("Stripe-Signature", sig)
