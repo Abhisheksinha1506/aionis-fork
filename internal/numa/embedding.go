@@ -310,9 +310,6 @@ func NewSentenceTransformersEmbeddingService(workerURL, workerSecret string) *Se
 		workerURL = os.Getenv("AIONIS_WORKER_URL")
 	}
 	if workerURL == "" {
-		workerURL = os.Getenv("AIONIS_WORKER_URL")
-	}
-	if workerURL == "" {
 		workerURL = "http://127.0.0.1:8091"
 	}
 	transport := &http.Transport{

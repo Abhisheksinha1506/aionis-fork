@@ -19,7 +19,6 @@ import (
 	"github.com/aionis-ai/aionis/internal/billing"
 	"github.com/aionis-ai/aionis/internal/config"
 	"github.com/aionis-ai/aionis/internal/controlplane"
-	"github.com/aionis-ai/aionis/internal/graph"
 	"github.com/aionis-ai/aionis/internal/knowledge"
 	"github.com/aionis-ai/aionis/internal/memory"
 	"github.com/aionis-ai/aionis/internal/metering"
@@ -65,13 +64,7 @@ func NewAppState(logger *zap.Logger) (*AppState, error) {
 		zap.String("user", pgConfig.User))
 
 	numaConfig := config.Numa()
-	neo4jConfig := graph.Neo4jConfig{
-		URI:      numaConfig.Neo4j.URI,
-		Username: numaConfig.Neo4j.Username,
-		Password: numaConfig.Neo4j.Password,
-		Database: numaConfig.Neo4j.Database,
-	}
-
+	neo4jConfig := numaConfig.Neo4j
 	if neo4jConfig.URI == "" {
 		return nil, fmt.Errorf("Neo4j URI is required for Aionis - please configure numa.neo4j.uri")
 	}

@@ -24,10 +24,8 @@ type Config struct {
 	Common Common `yaml:"common"`
 }
 
-func getEnvWithFallback(suffix string) string {
-	if v := os.Getenv("AIONIS_" + suffix); v != "" {
-		return v
-	}
+// getEnv returns the AIONIS_<suffix> environment variable.
+func getEnv(suffix string) string {
 	return os.Getenv("AIONIS_" + suffix)
 }
 
@@ -37,13 +35,9 @@ func Load() {
 	_loaded = &defaultConfig
 
 	// Try to load from config file and merge over defaults
-	configFile := getEnvWithFallback("CONFIG_FILE")
+	configFile := getEnv("CONFIG_FILE")
 	if configFile == "" {
-		if _, err := os.Stat("aionis.yaml"); err == nil {
-			configFile = "aionis.yaml"
-		} else {
-			configFile = "aionis.yaml"
-		}
+		configFile = "aionis.yaml"
 	}
 
 	log.Printf("Attempting to load config file: %s", configFile)
@@ -521,45 +515,45 @@ func ApplyEnvOverrides() {
 	}
 
 	// Override with environment variables if present (AIONIS_* primary, AIONIS_* fallback)
-	if dbHost := getEnvWithFallback("DB_HOST"); dbHost != "" {
+	if dbHost := getEnv("DB_HOST"); dbHost != "" {
 		_loaded.Common.Postgres.Host = dbHost
 	}
-	if dbPort := getEnvWithFallback("DB_PORT"); dbPort != "" {
+	if dbPort := getEnv("DB_PORT"); dbPort != "" {
 		if port, err := strconv.Atoi(dbPort); err == nil {
 			_loaded.Common.Postgres.Port = port
 		}
 	}
-	if dbUser := getEnvWithFallback("DB_USER"); dbUser != "" {
+	if dbUser := getEnv("DB_USER"); dbUser != "" {
 		_loaded.Common.Postgres.User = dbUser
 	}
-	if dbPassword := getEnvWithFallback("DB_PASSWORD"); dbPassword != "" {
+	if dbPassword := getEnv("DB_PASSWORD"); dbPassword != "" {
 		_loaded.Common.Postgres.Password = dbPassword
 	}
-	if dbName := getEnvWithFallback("DB_NAME"); dbName != "" {
+	if dbName := getEnv("DB_NAME"); dbName != "" {
 		_loaded.Common.Postgres.Database = dbName
 	}
-	if sslMode := getEnvWithFallback("DB_SSLMODE"); sslMode != "" {
+	if sslMode := getEnv("DB_SSLMODE"); sslMode != "" {
 		_loaded.Common.Postgres.SSLMode = sslMode
 	}
 
-	if redisHost := getEnvWithFallback("REDIS_HOST"); redisHost != "" {
+	if redisHost := getEnv("REDIS_HOST"); redisHost != "" {
 		_loaded.Common.Redis.Host = redisHost
 	}
-	if redisPort := getEnvWithFallback("REDIS_PORT"); redisPort != "" {
+	if redisPort := getEnv("REDIS_PORT"); redisPort != "" {
 		if port, err := strconv.Atoi(redisPort); err == nil {
 			_loaded.Common.Redis.Port = port
 		}
 	}
 
-	if httpHost := getEnvWithFallback("HTTP_HOST"); httpHost != "" {
+	if httpHost := getEnv("HTTP_HOST"); httpHost != "" {
 		_loaded.Common.Http.Host = httpHost
 	}
-	if httpPort := getEnvWithFallback("HTTP_PORT"); httpPort != "" {
+	if httpPort := getEnv("HTTP_PORT"); httpPort != "" {
 		if port, err := strconv.Atoi(httpPort); err == nil {
 			_loaded.Common.Http.Port = port
 		}
 	}
-	if corsOrigins := getEnvWithFallback("CORS_ALLOW_ORIGINS"); corsOrigins != "" {
+	if corsOrigins := getEnv("CORS_ALLOW_ORIGINS"); corsOrigins != "" {
 		var origins []string
 		for _, o := range strings.Split(corsOrigins, ",") {
 			if trimmed := strings.TrimSpace(o); trimmed != "" {
@@ -572,99 +566,99 @@ func ApplyEnvOverrides() {
 	}
 
 	// Auth configuration from environment variables
-	if clusterAPIKey := getEnvWithFallback("CLUSTER_API_KEY"); clusterAPIKey != "" {
+	if clusterAPIKey := getEnv("CLUSTER_API_KEY"); clusterAPIKey != "" {
 		_loaded.Common.Auth.ClusterAPIKey = clusterAPIKey
 	}
-	if allowDefault := getEnvWithFallback("ALLOW_DEFAULT_AUTH"); allowDefault != "" {
+	if allowDefault := getEnv("ALLOW_DEFAULT_AUTH"); allowDefault != "" {
 		if enabled, err := strconv.ParseBool(allowDefault); err == nil {
 			_loaded.Common.Auth.AllowDefaultAuth = enabled
 		}
 	}
-	if devMode := getEnvWithFallback("DEV_MODE"); devMode != "" {
+	if devMode := getEnv("DEV_MODE"); devMode != "" {
 		if enabled, err := strconv.ParseBool(devMode); err == nil && enabled {
 			_loaded.Common.Auth.AllowDefaultAuth = true
 		}
 	}
-	if signupSecret := getEnvWithFallback("SIGNUP_SECRET"); signupSecret != "" {
+	if signupSecret := getEnv("SIGNUP_SECRET"); signupSecret != "" {
 		_loaded.Common.Auth.SignupSecret = signupSecret
 	}
-	if openSignup := getEnvWithFallback("OPEN_SIGNUP"); openSignup != "" {
+	if openSignup := getEnv("OPEN_SIGNUP"); openSignup != "" {
 		if enabled, err := strconv.ParseBool(openSignup); err == nil {
 			_loaded.Common.Auth.OpenSignup = enabled
 		}
 	}
-	if encKey := getEnvWithFallback("ENCRYPTION_KEY"); encKey != "" {
+	if encKey := getEnv("ENCRYPTION_KEY"); encKey != "" {
 		_loaded.Common.Auth.EncryptionKey = encKey
 	}
-	if stripeSecret := getEnvWithFallback("STRIPE_WEBHOOK_SECRET"); stripeSecret != "" {
+	if stripeSecret := getEnv("STRIPE_WEBHOOK_SECRET"); stripeSecret != "" {
 		_loaded.Common.Billing.StripeWebhookSecret = stripeSecret
 	}
-	if razorpaySecret := getEnvWithFallback("RAZORPAY_WEBHOOK_SECRET"); razorpaySecret != "" {
+	if razorpaySecret := getEnv("RAZORPAY_WEBHOOK_SECRET"); razorpaySecret != "" {
 		_loaded.Common.Billing.RazorpayWebhookSecret = razorpaySecret
 	}
-	if checkoutURL := getEnvWithFallback("BILLING_CHECKOUT_URL"); checkoutURL != "" {
+	if checkoutURL := getEnv("BILLING_CHECKOUT_URL"); checkoutURL != "" {
 		_loaded.Common.Billing.CheckoutURL = checkoutURL
 	}
-	if portalURL := getEnvWithFallback("BILLING_PORTAL_URL"); portalURL != "" {
+	if portalURL := getEnv("BILLING_PORTAL_URL"); portalURL != "" {
 		_loaded.Common.Billing.PortalURL = portalURL
 	}
 
 	// Numa configuration from environment variables
-	if numaEnabled := getEnvWithFallback("NUMA_ENABLED"); numaEnabled != "" {
+	if numaEnabled := getEnv("NUMA_ENABLED"); numaEnabled != "" {
 		if enabled, err := strconv.ParseBool(numaEnabled); err == nil {
 			_loaded.Common.Numa.Enabled = enabled
 		}
 	}
-	if openaiAPIKey := getEnvWithFallback("OPENAI_API_KEY"); openaiAPIKey != "" {
+	if openaiAPIKey := getEnv("OPENAI_API_KEY"); openaiAPIKey != "" {
 		_loaded.Common.Numa.OpenAIAPIKey = openaiAPIKey
 	}
-	if embeddingModel := getEnvWithFallback("EMBEDDING_MODEL"); embeddingModel != "" {
+	if embeddingModel := getEnv("EMBEDDING_MODEL"); embeddingModel != "" {
 		_loaded.Common.Numa.EmbeddingModel = embeddingModel
 	}
-	if workerURL := getEnvWithFallback("WORKER_URL"); workerURL != "" {
+	if workerURL := getEnv("WORKER_URL"); workerURL != "" {
 		_loaded.Common.Numa.WorkerURL = workerURL
 	}
-	if workerSecret := getEnvWithFallback("WORKER_SECRET"); workerSecret != "" {
+	if workerSecret := getEnv("WORKER_SECRET"); workerSecret != "" {
 		_loaded.Common.Numa.WorkerSecret = workerSecret
 	}
-	if neo4jURI := getEnvWithFallback("NEO4J_URI"); neo4jURI != "" {
+	if neo4jURI := getEnv("NEO4J_URI"); neo4jURI != "" {
 		_loaded.Common.Numa.Neo4j.URI = neo4jURI
 	}
-	if neo4jUsername := getEnvWithFallback("NEO4J_USERNAME"); neo4jUsername != "" {
+	if neo4jUsername := getEnv("NEO4J_USERNAME"); neo4jUsername != "" {
 		_loaded.Common.Numa.Neo4j.Username = neo4jUsername
 	}
-	if neo4jPassword := getEnvWithFallback("NEO4J_PASSWORD"); neo4jPassword != "" {
+	if neo4jPassword := getEnv("NEO4J_PASSWORD"); neo4jPassword != "" {
 		_loaded.Common.Numa.Neo4j.Password = neo4jPassword
 	}
-	if neo4jDatabase := getEnvWithFallback("NEO4J_DATABASE"); neo4jDatabase != "" {
+	if neo4jDatabase := getEnv("NEO4J_DATABASE"); neo4jDatabase != "" {
 		_loaded.Common.Numa.Neo4j.Database = neo4jDatabase
 	}
 
 	// MCP configuration from environment variables
-	if mcpEnabled := getEnvWithFallback("MCP_ENABLED"); mcpEnabled != "" {
+	if mcpEnabled := getEnv("MCP_ENABLED"); mcpEnabled != "" {
 		if enabled, err := strconv.ParseBool(mcpEnabled); err == nil {
 			_loaded.Common.MCP.Enabled = enabled
 		}
 	}
-	if mcpPort := getEnvWithFallback("MCP_PORT"); mcpPort != "" {
+	if mcpPort := getEnv("MCP_PORT"); mcpPort != "" {
 		if port, err := strconv.Atoi(mcpPort); err == nil {
 			_loaded.Common.MCP.Port = port
 		}
 	}
-	if mcpPythonPath := getEnvWithFallback("MCP_PYTHON_PATH"); mcpPythonPath != "" {
+	if mcpPythonPath := getEnv("MCP_PYTHON_PATH"); mcpPythonPath != "" {
 		_loaded.Common.MCP.PythonPath = mcpPythonPath
 	}
-	if mcpLogLevel := getEnvWithFallback("MCP_LOG_LEVEL"); mcpLogLevel != "" {
+	if mcpLogLevel := getEnv("MCP_LOG_LEVEL"); mcpLogLevel != "" {
 		_loaded.Common.MCP.LogLevel = mcpLogLevel
 	}
-	if mcpTimeout := getEnvWithFallback("MCP_TIMEOUT"); mcpTimeout != "" {
+	if mcpTimeout := getEnv("MCP_TIMEOUT"); mcpTimeout != "" {
 		if timeout, err := strconv.Atoi(mcpTimeout); err == nil {
 			_loaded.Common.MCP.Timeout = timeout
 		}
 	}
 
 	// Console configuration from environment variables
-	if consoleEnabled := getEnvWithFallback("CONSOLE_ENABLED"); consoleEnabled != "" {
+	if consoleEnabled := getEnv("CONSOLE_ENABLED"); consoleEnabled != "" {
 		if enabled, err := strconv.ParseBool(consoleEnabled); err == nil {
 			_loaded.Common.Console.Enabled = enabled
 		}

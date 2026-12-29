@@ -6,44 +6,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// MemoryStore defines the memory store interface
-type MemoryStore interface {
-	// Session operations
-	GetSession(ctx context.Context, sessionID, agentID string) (*Session, error)
-	CreateSession(ctx context.Context, req *CreateSessionRequest) (*Session, error)
-	UpdateSession(ctx context.Context, req *UpdateSessionRequest) (*Session, error)
-	DeleteSession(ctx context.Context, sessionID, agentID string) error
-	ListSessions(ctx context.Context, agentID string, cursor int64, limit int) ([]*Session, error)
-
-	// Memory operations
-	GetMemory(ctx context.Context, sessionID, agentID string, lastNMessages int, opts ...FilterOption) (*Memory, error)
-	PutMemory(ctx context.Context, sessionID, agentID string, memory *Memory, skipProcessing bool) error
-	SearchMemory(ctx context.Context, query *MemorySearchQuery) (*MemorySearchResult, error)
-
-	// Message operations
-	GetMessages(ctx context.Context, sessionID, agentID string, lastNMessages int, beforeUUID uuid.UUID) ([]Message, error)
-	GetMessageList(ctx context.Context, sessionID, agentID string, pageNumber, pageSize int) (*MessageListResponse, error)
-	GetMessagesByUUID(ctx context.Context, sessionID, agentID string, uuids []uuid.UUID) ([]Message, error)
-	PutMessages(ctx context.Context, sessionID, agentID string, messages []Message) ([]Message, error)
-	UpdateMessages(ctx context.Context, sessionID, agentID string, messages []Message, includeContent bool) error
-	DeleteMessages(ctx context.Context, sessionID, agentID string, messageUUIDs []uuid.UUID) error
-
-	// Fact operations
-	GetFacts(ctx context.Context, agentID string, limit int, opts ...FilterOption) ([]Fact, error)
-	PutFact(ctx context.Context, fact *Fact) error
-	UpdateFact(ctx context.Context, fact *Fact) error
-	DeleteFact(ctx context.Context, factUUID uuid.UUID) error
-
-	// System operations
-	PurgeDeleted(ctx context.Context, agentID string) error
-}
-
-// EmbeddingService defines the embedding interface
-type EmbeddingService interface {
-	// Process messages for embeddings
-	ProcessMessages(ctx context.Context, messages []Message, agentID string) error
-}
-
 // VectorStore defines the interface for vector similarity operations
 type VectorStore interface {
 	// Store a vector with associated metadata
@@ -80,28 +42,12 @@ type SearchService interface {
 	SearchFacts(ctx context.Context, query string, agentID string, limit int, threshold float64) ([]Fact, error)
 }
 
-// ExtractionService defines the fact extraction interface
-type ExtractionService interface {
-	// Extract facts from messages
-	ExtractFacts(ctx context.Context, messages []Message, agentID string) ([]Fact, error)
-	// Update facts based on new messages
-	UpdateFacts(ctx context.Context, messages []Message, existingFacts []Fact, agentID string) ([]Fact, error)
-}
-
 // TokenCounter defines the interface for counting tokens in text
 type TokenCounter interface {
 	// Count tokens in text
 	CountTokens(text string) int
 	// Count tokens in multiple texts
 	CountTokensBatch(texts []string) []int
-}
-
-// MemoryProcessor defines the interface for processing memory operations
-type MemoryProcessor interface {
-	// Process new messages (extract facts, generate embeddings, etc.)
-	ProcessMessages(ctx context.Context, messages []Message, spaceID string, agentID string) error
-	// Process memory updates
-	ProcessMemoryUpdate(ctx context.Context, memory *Memory) error
 }
 
 // MemoryService defines the memory service interface
@@ -127,32 +73,6 @@ type MemoryService interface {
 
 	// Message operations
 	GetMessages(ctx context.Context, sessionID, agentID string, lastNMessages int, beforeUUID uuid.UUID) ([]Message, error)
-	GetMessageList(ctx context.Context, sessionID, agentID string, pageNumber, pageSize int) (*MessageListResponse, error)
 	GetMessagesByUUID(ctx context.Context, sessionID, agentID string, uuids []uuid.UUID) ([]Message, error)
-	PutMessages(ctx context.Context, sessionID, agentID string, messages []Message) ([]Message, error)
-	UpdateMessages(ctx context.Context, sessionID, agentID string, messages []Message, includeContent bool) error
 	DeleteMessages(ctx context.Context, sessionID, agentID string, messageUUIDs []uuid.UUID) error
-
-	// Fact operations
-	GetFacts(ctx context.Context, agentID string, limit int, opts ...FilterOption) ([]Fact, error)
-	PutFact(ctx context.Context, fact *Fact) error
-	UpdateFact(ctx context.Context, fact *Fact) error
-	DeleteFact(ctx context.Context, factUUID uuid.UUID) error
-
-	// System operations
-	PurgeDeleted(ctx context.Context, agentID string) error
-}
-
-// HealthChecker defines the interface for health checking components
-type HealthChecker interface {
-	HealthCheck(ctx context.Context) error
-	IsCritical() bool // Critical services block startup if unhealthy
-	Name() string
-}
-
-// HealthManager manages health checks for all system components
-type HealthManager interface {
-	AddChecker(checker HealthChecker)
-	StartupHealthCheck(ctx context.Context) error
-	RuntimeHealthCheck(ctx context.Context) map[string]error
 }

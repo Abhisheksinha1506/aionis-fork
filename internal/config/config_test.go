@@ -24,17 +24,17 @@ func TestLoadAionisYAMLExample(t *testing.T) {
 	assert.True(t, Console().Enabled)
 }
 
-func TestConfigEnvPrecedence_AionisPrimaryAionisFallback(t *testing.T) {
-	// 1. AIONIS_* fallback when AIONIS_* is unset
-	t.Setenv("AIONIS_CLUSTER_API_KEY", "legacy-cluster-key")
-	t.Setenv("AIONIS_WORKER_URL", "http://legacy-worker:8091")
-	t.Setenv("AIONIS_STRIPE_WEBHOOK_SECRET", "whsec_legacy")
+func TestConfigEnvOverrides(t *testing.T) {
+	// 1. The environment overrides the defaults
+	t.Setenv("AIONIS_CLUSTER_API_KEY", "first-cluster-key")
+	t.Setenv("AIONIS_WORKER_URL", "http://first-worker:8091")
+	t.Setenv("AIONIS_STRIPE_WEBHOOK_SECRET", "whsec_first")
 	Load()
-	assert.Equal(t, "legacy-cluster-key", Auth().ClusterAPIKey)
-	assert.Equal(t, "http://legacy-worker:8091", Numa().WorkerURL)
-	assert.Equal(t, "whsec_legacy", Billing().StripeWebhookSecret)
+	assert.Equal(t, "first-cluster-key", Auth().ClusterAPIKey)
+	assert.Equal(t, "http://first-worker:8091", Numa().WorkerURL)
+	assert.Equal(t, "whsec_first", Billing().StripeWebhookSecret)
 
-	// 2. AIONIS_* overrides AIONIS_* when both are set
+	// 2. Loading again picks up changed values
 	t.Setenv("AIONIS_CLUSTER_API_KEY", "aionis-cluster-key")
 	t.Setenv("AIONIS_WORKER_URL", "http://aionis-worker:8091")
 	t.Setenv("AIONIS_WORKER_SECRET", "worker-secret")
