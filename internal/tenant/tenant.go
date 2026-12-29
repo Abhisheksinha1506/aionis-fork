@@ -89,6 +89,12 @@ func NamespaceGroupID(ctx context.Context, scopeID string) string {
 	return NamespaceGroupIDWithProject(ProjectIDFromContext(ctx), scopeID)
 }
 
+// IsCanonicalScopeID reports whether scopeID maps to a graph group of its own. NamespaceGroupID trims spaces and
+// keeps an existing project prefix, so " s1" and "<project_id>:s1" would share the group of "s1".
+func IsCanonicalScopeID(ctx context.Context, scopeID string) bool {
+	return NamespaceGroupID(ctx, scopeID) == ProjectIDFromContext(ctx)+":"+scopeID
+}
+
 // NamespaceGroupIDWithProject prefixes scopeID with projectID as "<project_id>:<scope_id>".
 func NamespaceGroupIDWithProject(projectID, scopeID string) string {
 	pid := strings.TrimSpace(projectID)

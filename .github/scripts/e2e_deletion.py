@@ -59,6 +59,11 @@ create_session()
 create_session(expected=409)
 store("Zanzibar")
 
+# IDs that would share the graph data of another session are rejected.
+for alias in (" del-session", f"{account['project']['id']}:del-session"):
+    call("POST", "/cluster/v1/sessions/", 400,
+         json={"session_id": alias, "user_id": "del-user", "session_type_id": "del-type"})
+
 # A session type in use is kept, with its sessions and their content.
 call("DELETE", "/cluster/v1/session-types/del-type", 409)
 assert len(call("GET", "/sessions/v1/del-session/memories/", params=SCOPE)["messages"]) == 1
