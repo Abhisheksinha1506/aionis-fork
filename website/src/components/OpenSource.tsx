@@ -3,10 +3,10 @@ import { SITE } from "../config/site";
 
 export function OpenSource() {
   return (
-    <section id="opensource" className="scroll-mt-20 border-b border-border/80 py-20">
+    <section id="opensource" className="scroll-mt-20 border-b border-border/80 py-14 sm:py-20">
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-        <div className="rounded-2xl border border-border bg-surface p-8 sm:p-12">
-          <div className="grid items-center gap-8 lg:grid-cols-12">
+        <div className="rounded-2xl border border-border bg-surface p-6 sm:p-12">
+          <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
             <div className="lg:col-span-7">
               <p className="font-mono text-xs font-semibold uppercase tracking-widest text-amber-accent">
                 Open Source · {SITE.licenseName}
@@ -19,7 +19,7 @@ export function OpenSource() {
               </p>
             </div>
 
-            <div className="flex flex-col gap-3 sm:flex-row lg:col-span-5 lg:flex-col">
+            <div className="flex flex-col gap-3 lg:col-span-5">
               <a
                 href={SITE.repoUrl}
                 target="_blank"
@@ -30,12 +30,12 @@ export function OpenSource() {
                 <span>Fork on GitHub</span>
               </a>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2">
                 <a
                   href={SITE.issuesUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-elevated px-4 py-2.5 text-sm font-medium text-cream transition-colors hover:border-amber-accent/50"
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-border whitespace-nowrap bg-elevated px-3 py-2.5 sm:px-4 text-sm font-medium text-cream transition-colors hover:border-amber-accent/50"
                 >
                   <Bug className="h-4 w-4 text-amber-accent" />
                   <span>Report Issue</span>
@@ -44,7 +44,7 @@ export function OpenSource() {
                   href={SITE.contributingUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-elevated px-4 py-2.5 text-sm font-medium text-cream transition-colors hover:border-amber-accent/50"
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-border whitespace-nowrap bg-elevated px-3 py-2.5 sm:px-4 text-sm font-medium text-cream transition-colors hover:border-amber-accent/50"
                 >
                   <BookOpen className="h-4 w-4 text-teal-accent" />
                   <span>Contributing</span>
