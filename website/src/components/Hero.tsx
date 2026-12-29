@@ -1,0 +1,126 @@
+import { useState } from "react";
+import { ArrowRight, Check, Copy, Star, Terminal } from "lucide-react";
+import { SITE } from "../config/site";
+
+export function Hero() {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(SITE.installCommand);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <section className="relative overflow-hidden border-b border-border/80 bg-grid-subtle">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-gradient-to-b from-amber-accent/[0.06] to-transparent"
+      />
+
+      <div className="relative mx-auto max-w-6xl px-4 pb-20 pt-16 sm:px-6 sm:pt-24 lg:px-8">
+        <div className="mx-auto max-w-3xl text-center">
+          <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-border bg-surface/90 px-3.5 py-1 text-xs font-medium text-muted">
+            <span className="h-1.5 w-1.5 rounded-full bg-teal-accent" />
+            <span>Open-Source · Go + Python · pgvector + Neo4j</span>
+          </div>
+
+          <h1 className="font-display text-4xl font-bold tracking-tight text-cream sm:text-5xl lg:text-6xl">
+            Shared memory for{" "}
+            <span className="text-amber-accent">AI agents</span>
+          </h1>
+
+          <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-muted sm:text-lg">
+            {SITE.description}
+          </p>
+
+          <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+            <a
+              href="#quickstart"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-amber-accent px-5 py-2.5 text-sm font-semibold text-canvas transition-colors hover:bg-amber-accent/90 sm:w-auto"
+            >
+              <span>Get Started</span>
+              <ArrowRight className="h-4 w-4" />
+            </a>
+
+            <a
+              href={SITE.repoUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-border bg-surface px-5 py-2.5 text-sm font-semibold text-cream transition-colors hover:border-amber-accent/50 hover:bg-elevated sm:w-auto"
+            >
+              <Star className="h-4 w-4 text-amber-accent" />
+              <span>Star on GitHub</span>
+            </a>
+          </div>
+
+          <div className="mx-auto mt-7 max-w-2xl">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface/95 px-4 py-2.5 text-left shadow-lg">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Terminal className="h-4 w-4 shrink-0 text-amber-accent" />
+                <code className="truncate font-mono text-xs text-cream/90 sm:text-sm">
+                  {SITE.installCommand}
+                </code>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopy}
+                aria-label="Copy installation command"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-elevated px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:text-cream"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-teal-accent" />
+                    <span className="text-teal-accent">Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Visual Demo Mockup */}
+        <div id="demo" className="mx-auto mt-14 max-w-5xl scroll-mt-24">
+          <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border bg-elevated/80 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded-full bg-[#FF5F56]/80" />
+                <span className="h-3 w-3 rounded-full bg-[#FFBD2E]/80" />
+                <span className="h-3 w-3 rounded-full bg-[#27C93F]/80" />
+              </div>
+              <span className="font-mono text-xs text-muted">
+                aionis — multi-agent session demo
+              </span>
+              <span className="rounded border border-border bg-surface px-2 py-0.5 font-mono text-[11px] text-teal-accent">
+                :8080 · :8092
+              </span>
+            </div>
+
+            <div className="relative aspect-[16/9] w-full bg-canvas">
+              <img
+                src="/demo.gif"
+                alt="Animated demonstration of Aionis multi-agent collaboration: one agent stores session memories and extracted facts while another agent queries and retrieves them."
+                className="h-full w-full object-contain"
+              />
+            </div>
+          </div>
+
+          <p className="mt-3 text-center text-xs text-muted sm:text-sm">
+            Live workflow: an agent writes conversation context to a shared session, Aionis indexes embeddings in{" "}
+            <span className="font-mono text-cream/90">pgvector</span> and extracts entities into{" "}
+            <span className="font-mono text-cream/90">Neo4j</span>, and collaborator agents retrieve matching messages and graph facts.
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
