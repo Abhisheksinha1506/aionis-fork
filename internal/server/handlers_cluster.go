@@ -18,6 +18,7 @@ import (
 	"github.com/aionis-ai/aionis/internal/orchestrator/sessions"
 	"github.com/aionis-ai/aionis/internal/orchestrator/sessiontypes"
 	"github.com/aionis-ai/aionis/internal/orchestrator/users"
+	"github.com/aionis-ai/aionis/internal/tenant"
 	"github.com/aionis-ai/aionis/internal/zerrors"
 )
 
@@ -31,6 +32,11 @@ func createSession(as *AppState) gin.HandlerFunc {
 
 		if req.SessionID == "" || req.UserID == "" || req.SessionTypeID == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "session_id, user_id, and session_type_id are required"})
+			return
+		}
+
+		if !tenant.IsCanonicalScopeID(c.Request.Context(), req.SessionID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "session_id cannot start or end with spaces, or start with the project ID"})
 			return
 		}
 
