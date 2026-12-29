@@ -39,8 +39,8 @@ class AionisMCPServer:
         self.knowledge_tools = None
         
         # Get configuration from environment (AIONIS_* primary, AIONIS_* fallback)
-        self.aionis_base_url = os.getenv("AIONIS_BASE_URL") or os.getenv("AIONIS_BASE_URL") or "http://localhost:8080"
-        self.aionis_timeout = int(os.getenv("AIONIS_TIMEOUT") or os.getenv("AIONIS_TIMEOUT") or "30")
+        self.aionis_base_url = os.getenv("AIONIS_BASE_URL") or "http://localhost:8080"
+        self.aionis_timeout = int(os.getenv("AIONIS_TIMEOUT") or "30")
         
         logger.info(f"Aionis MCP Server initialized with base URL: {self.aionis_base_url}")
     
@@ -229,11 +229,11 @@ async def main():
     parser.add_argument(
         "--transport",
         choices=["stdio", "sse"],
-        default=os.getenv("AIONIS_MCP_TRANSPORT") or os.getenv("AIONIS_MCP_TRANSPORT") or "stdio",
+        default=os.getenv("AIONIS_MCP_TRANSPORT") or "stdio",
         help="MCP transport mode",
     )
-    parser.add_argument("--host", default=os.getenv("AIONIS_MCP_HOST") or os.getenv("AIONIS_MCP_HOST") or "0.0.0.0")
-    parser.add_argument("--port", type=int, default=int(os.getenv("AIONIS_MCP_PORT") or os.getenv("AIONIS_MCP_PORT") or "8092"))
+    parser.add_argument("--host", default=os.getenv("AIONIS_MCP_HOST") or "0.0.0.0")
+    parser.add_argument("--port", type=int, default=int(os.getenv("AIONIS_MCP_PORT") or "8092"))
     args = parser.parse_args()
 
     server = AionisMCPServer()

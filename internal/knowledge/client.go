@@ -111,9 +111,6 @@ func NewHTTPKnowledgeClient(workerURL, workerSecret string, timeout time.Duratio
 		workerURL = os.Getenv("AIONIS_WORKER_URL")
 	}
 	if workerURL == "" {
-		workerURL = os.Getenv("AIONIS_WORKER_URL")
-	}
-	if workerURL == "" {
 		workerURL = defaultWorkerURL
 	}
 	if logger == nil {
@@ -125,11 +122,6 @@ func NewHTTPKnowledgeClient(workerURL, workerSecret string, timeout time.Duratio
 		httpClient:   newPooledHTTPClient(timeout),
 		logger:       logger,
 	}
-}
-
-// NewKnowledgeClient creates a new knowledge graph client using the configured worker URL.
-func NewKnowledgeClient(pythonPath, servicePath, neo4jURI, neo4jUser, neo4jPassword, openaiAPIKey string, logger *zap.Logger) *KnowledgeClient {
-	return NewHTTPKnowledgeClient("", os.Getenv("AIONIS_WORKER_SECRET"), 30*time.Second, logger)
 }
 
 // Initialize verifies that the persistent Python worker is reachable and healthy.

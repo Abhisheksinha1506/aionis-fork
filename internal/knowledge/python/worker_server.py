@@ -32,7 +32,7 @@ from embedding_service import RealEmbeddingService  # noqa: E402
 from knowledge_service import AionisKnowledgeService  # noqa: E402
 
 def _env(suffix: str, default: str = "") -> str:
-    return os.getenv(f"AIONIS_{suffix}") or os.getenv(f"AIONIS_{suffix}") or default
+    return os.getenv(f"AIONIS_{suffix}") or default
 
 
 logging.basicConfig(

@@ -54,7 +54,7 @@ python3 -m unittest internal/mcp/tools/test_validation.py internal/mcp/test_auth
 * `internal/billing` — Stripe and Razorpay HMAC-SHA256 webhook verification and idempotent plan synchronization.
 * `internal/memory` — PostgreSQL + `pgvector` conversation and fact storage.
 * `internal/knowledge` — Knowledge-graph-enhanced memory service and pooled HTTP client for the Python worker (`internal/knowledge/python/worker_server.py`).
-* `internal/numa` — Embedding services (`OpenAIEmbeddingService`, `SentenceTransformersEmbeddingService`, `DynamicEmbeddingService`) and temporal graph operations.
+* `internal/numa` — Embedding services (`OpenAIEmbeddingService`, `SentenceTransformersEmbeddingService`, `DynamicEmbeddingService`).
 * `internal/mcp` — Model Context Protocol server (`stdio`, `sse`) and `aionis_client.py`.
 
 ---

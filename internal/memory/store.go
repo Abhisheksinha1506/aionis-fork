@@ -331,12 +331,6 @@ func (s *AionisMemoryStore) SearchMemory(ctx context.Context, query *MemorySearc
 	return s.searchMemoryBasic(ctx, query)
 }
 
-// searchMemoryWithNuma performs enhanced search using Numa knowledge graph
-func (s *AionisMemoryStore) searchMemoryWithNuma(ctx context.Context, query *MemorySearchQuery) (*MemorySearchResult, error) {
-	// Use Numa for semantic search - disabled for now
-	return s.searchMemoryBasic(ctx, query)
-}
-
 // searchMemoryBasic performs basic keyword search
 func (s *AionisMemoryStore) searchMemoryBasic(ctx context.Context, query *MemorySearchQuery) (*MemorySearchResult, error) {
 	var messages []MessageSchema
