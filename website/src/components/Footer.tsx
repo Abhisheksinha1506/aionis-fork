@@ -26,7 +26,7 @@ export function Footer() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 md:shrink-0 md:flex-nowrap">
             <a
               href={`mailto:${SITE.contactEmail}`}
               className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-medium text-cream transition-colors hover:border-amber-accent/60 hover:bg-elevated"
@@ -54,7 +54,7 @@ export function Footer() {
               href={SITE.licenseUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="underline decoration-border underline-offset-4 hover:text-cream"
+              className="py-2 underline decoration-border underline-offset-4 hover:text-cream"
             >
               {SITE.licenseName}
             </a>
@@ -62,7 +62,7 @@ export function Footer() {
               href={SITE.docsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="hover:text-cream"
+              className="py-2 hover:text-cream"
             >
               API Reference
             </a>
@@ -72,7 +72,7 @@ export function Footer() {
             href="https://vercel.com"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 font-medium text-muted transition-colors hover:text-cream"
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-2 font-medium text-muted transition-colors hover:text-cream"
           >
             <Triangle className="h-3 w-3 fill-current text-cream" />
             <span>Deployed on Vercel</span>

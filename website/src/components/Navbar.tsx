@@ -39,7 +39,7 @@ export function Navbar() {
             <a
               key={link.href}
               href={link.href}
-              className="text-sm font-medium text-muted transition-colors hover:text-cream"
+              className="py-2 text-sm font-medium text-muted transition-colors hover:text-cream"
             >
               {link.label}
             </a>
@@ -63,21 +63,21 @@ export function Navbar() {
           onClick={() => setMobileOpen((prev) => !prev)}
           aria-expanded={mobileOpen}
           aria-label={mobileOpen ? "Close menu" : "Open menu"}
-          className="inline-flex items-center justify-center rounded-lg border border-border bg-surface p-2 text-muted hover:text-cream md:hidden"
+          className="inline-flex items-center justify-center rounded-lg border border-border bg-surface p-2.5 text-muted hover:text-cream md:hidden"
         >
           {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
       </div>
 
       {mobileOpen && (
-        <div className="border-t border-border bg-surface px-4 py-4 md:hidden">
-          <nav className="flex flex-col gap-3">
+        <div className="border-t border-border max-h-[calc(100dvh-4rem)] overflow-y-auto bg-surface px-4 py-4 md:hidden">
+          <nav className="flex flex-col gap-1">
             {NAV_LINKS.map((link) => (
               <a
                 key={link.href}
                 href={link.href}
                 onClick={() => setMobileOpen(false)}
-                className="rounded-md px-2 py-1.5 text-sm font-medium text-muted hover:bg-elevated hover:text-cream"
+                className="rounded-md px-2 py-3 text-sm font-medium text-muted hover:bg-elevated hover:text-cream"
               >
                 {link.label}
               </a>
@@ -86,7 +86,7 @@ export function Navbar() {
               href={SITE.repoUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-2 inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-elevated px-3.5 py-2 text-sm font-medium text-cream"
+              className="mt-2 inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-elevated px-3.5 py-3 text-sm font-medium text-cream"
             >
               <Github className="h-4 w-4 text-amber-accent" />
               <span>View on GitHub</span>

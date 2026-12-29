@@ -307,10 +307,10 @@ export function CodePreview() {
   return (
     <section
       id="quickstart"
-      className="scroll-mt-20 border-b border-border/80 bg-surface/40 py-20"
+      className="scroll-mt-20 border-b border-border/80 bg-surface/40 py-14 sm:py-20"
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-        <div className="grid items-start gap-10 lg:grid-cols-12">
+        <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-12">
           <div className="lg:col-span-5">
             <p className="font-mono text-xs font-semibold uppercase tracking-widest text-amber-accent">
               Quick Start
@@ -359,8 +359,8 @@ export function CodePreview() {
 
           <div className="lg:col-span-7">
             <div className="overflow-hidden rounded-xl border border-border bg-canvas shadow-2xl">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-2.5">
-                <div className="flex items-center gap-1.5">
+              <div className="flex items-center justify-between gap-2 border-b border-border bg-surface px-3 py-2.5 sm:px-4">
+                <div className="flex min-w-0 items-center gap-1 overflow-x-auto sm:gap-1.5">
                   {TABS.map((tab) => {
                     const isActive = tab.id === activeTab.id;
                     return (
@@ -368,7 +368,7 @@ export function CodePreview() {
                         key={tab.id}
                         type="button"
                         onClick={() => setActiveId(tab.id)}
-                        className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                        className={`shrink-0 whitespace-nowrap rounded-md px-2 py-2 text-xs sm:px-3 font-medium transition-colors ${
                           isActive
                             ? "bg-elevated text-amber-accent"
                             : "text-muted hover:text-cream"
@@ -380,7 +380,7 @@ export function CodePreview() {
                   })}
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex shrink-0 items-center gap-3">
                   <span className="hidden font-mono text-xs text-muted sm:inline">
                     {activeTab.filename}
                   </span>
@@ -388,24 +388,24 @@ export function CodePreview() {
                     type="button"
                     onClick={handleCopy}
                     aria-label="Copy code snippet"
-                    className="inline-flex items-center gap-1.5 rounded-md border border-border bg-elevated px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:text-cream"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border bg-elevated px-2.5 py-2 text-xs font-medium text-muted transition-colors hover:text-cream"
                   >
                     {copied ? (
                       <>
                         <Check className="h-3.5 w-3.5 text-teal-accent" />
-                        <span className="text-teal-accent">Copied</span>
+                        <span className="hidden text-teal-accent sm:inline">Copied</span>
                       </>
                     ) : (
                       <>
                         <Copy className="h-3.5 w-3.5" />
-                        <span>Copy</span>
+                        <span className="hidden sm:inline">Copy</span>
                       </>
                     )}
                   </button>
                 </div>
               </div>
 
-              <pre className="overflow-x-auto p-5 font-mono text-xs leading-6 sm:text-sm">
+              <pre className="overflow-x-auto p-4 sm:p-5 font-mono text-xs leading-6 sm:text-sm">
                 <code>
                   {activeTab.lines.map((line, idx) => (
                     <div key={idx} className="table-row">

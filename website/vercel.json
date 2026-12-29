@@ -11,7 +11,7 @@
   ],
   "headers": [
     {
-      "source": "/demo.(mp4|gif)",
+      "source": "/demo(-mobile)?.(mp4|gif)",
       "headers": [
         {
           "key": "Cache-Control",
